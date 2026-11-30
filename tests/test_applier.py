@@ -112,17 +112,35 @@ class ApplierTests(unittest.TestCase):
         self.assertEqual(tracker.rows()[0]["note"], "company-site application (not automated): waiting for the resume choice")
         self.assertEqual(self.status(), "AWAITING RAJA")
 
-    def test_company_site_answer_sends_the_link_and_the_sap_director_file_on_disk(self):
+    def test_company_site_answer_sends_the_link_and_the_chosen_file_on_disk(self):
+        from agent import questions
+        write_json("pending_survivors.json", [])
+        write_json("tracker.json", [])
+        write_json(questions.FILE, [])
+        queue_tool.add({"job_id": "77", "title": "Head of AI", "company": "Globex", "workplace": "Remote"})
+        item = queue_tool.claim()
+        applier.process_item(item, FakeOps(detail={"apply_type": "Apply"}))
+        q = questions.open_questions()[0]
+        self.assertTrue(q["site"])
+        self.assertTrue(questions.answer(q["id"], "VP")[0])
+        sent = self.outbox()[-1]
+        self.assertEqual(sent["kind"], "paused")
+        self.assertIn("RajaGopalanVPEnterpriseAI_DataScience.pdf", sent["body"])
+        self.assertIn("linkedin.com/jobs/view/77", sent["body"])
+        self.assertEqual(tracker.rows()[-1]["resume"], "RajaGopalanVPEnterpriseAI_DataScience.pdf")
+
+    def test_a_director_company_site_posting_is_reported_without_asking(self):
         from agent import questions
         write_json("pending_survivors.json", [])
         write_json("tracker.json", [])
         write_json(questions.FILE, [])
         queue_tool.add({"job_id": "77", "title": "Director of AI", "company": "Globex", "workplace": "Remote"})
         item = queue_tool.claim()
-        applier.process_item(item, FakeOps(detail={"apply_type": "Apply"}))
-        q = questions.open_questions()[0]
-        self.assertTrue(q["site"])
-        self.assertTrue(questions.answer(q["id"], "Director")[0])
+        self.assertEqual(applier.process_item(item, FakeOps(detail={"apply_type": "Apply"})), "paused: company site")
+        self.assertEqual(questions.open_questions(), [])
+        self._check_director_report()
+
+    def _check_director_report(self):
         sent = self.outbox()[-1]
         self.assertEqual(sent["kind"], "paused")
         self.assertIn("RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx", sent["body"])

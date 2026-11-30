@@ -174,6 +174,17 @@ def _canonical(rec: dict, value: str):
     return next((o for o in opts if o.strip().lower() == lowered), None)
 
 
+def report_company_site(number: int, title: str, company: str, link: str, choice: str) -> None:
+    """Record the chosen resume on the tracker row and send Raja the apply link with the file to upload."""
+    file = resumes.company_site_file(resumes.CHOICES[choice])
+    tracker.set_resume(number, file.name if file else resumes.CHOICES[choice])
+    upload = (f"Resume to upload (from the resumes folder): {file.name}" if file else
+              f"The {choice} resume is not in the resumes folder, so the agent has no file to name; upload it yourself.")
+    reporter.enqueue("paused", f"#{number} Company-site application: {title} at {company}",
+                     f"This posting applies on the company's own site, which the agent cannot fill yet.\n"
+                     f"Apply here: {link}\n{upload}", needs_action=True)
+
+
 def answer(qid: str, value: str):
     """Save Raja's answer and queue the application to be finished. Returns (ok, message)."""
     rec = get(qid)
@@ -191,14 +202,8 @@ def answer(qid: str, value: str):
         return False, (f"'{v}' is not one of this question's choices ({', '.join(rec['options'])}). "
                        f"Reply again with ANSWER {rec['id']} and one of them.")
     if rec.get("site"):                        # company-site posting: the answer names the file to upload
-        file = resumes.company_site_file(resumes.CHOICES[canonical])
-        tracker.set_resume(rec["number"], file.name if file else resumes.CHOICES[canonical])
         _update(rec["id"], status="ANSWERED", answer=canonical, answered=_now(), done=True)
-        upload = (f"Resume to upload (from the resumes folder): {file.name}" if file else
-                  f"The {canonical} resume is not in the resumes folder, so the agent has no file to name; upload it yourself.")
-        reporter.enqueue("paused", f"#{rec['number']} Company-site application: {rec['title']} at {rec['company']}",
-                         f"This posting applies on the company's own site, which the agent cannot fill yet.\n"
-                         f"Apply here: {rec['link']}\n{upload}", needs_action=True)
+        report_company_site(rec["number"], rec["title"], rec["company"], rec["link"], canonical)
         return True, (f"Using the {canonical} resume for {rec['title']} at {rec['company']}. The application details "
                       f"are on their way to you.")
     if rec.get("type") == "resume":            # a resume choice: remembered for this exact job title, not a standing answer

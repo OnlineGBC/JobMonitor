@@ -1,8 +1,8 @@
 """Choose the resume for a job title.
 
-Every application asks Raja on WhatsApp which resume to use. On Easy Apply the pick is used for that application
-and then cleared (set_title_rule / clear_choice); on a company-site posting the answer names the file to upload
-(company_site_file).
+Director and Executive Director titles choose their resume automatically (auto_choice). Every other title asks
+Raja on WhatsApp. On Easy Apply the pick is used for that application and then cleared (set_title_rule /
+clear_choice); on a company-site posting the answer names the file to upload (company_site_file).
 
 Two places a resume is used, with two rules:
   * LinkedIn Easy Apply: select a resume ALREADY UPLOADED there, matched by name (extension ignored: docx
@@ -27,9 +27,26 @@ VP_HEALTHCARE = "RajaGopalanVPEnterpriseAI_DataScience_Healthcare.pdf"  # lives 
 FDE = "RajaGopalan-FDE-AI-Architect.docx"
 RULES_FILE = "resume_rules.json"            # {normalised job title|company: resume name} chosen by Raja
 
-# The resumes he can pick from (LinkedIn's list as of 2026-11-30, plus Chief, which is in resumes/ only) (the names he uses, and the resume each one means).
+# The resumes he can pick from, by the names he uses (LinkedIn's list as of 2026-11-30).
 CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "VP Healthcare": VP_HEALTHCARE,
            "FDE": FDE, "Chief": CHIEF}
+
+
+# A title that also names a more senior or different level is not decided automatically: Raja is asked.
+_OTHER_LEVEL = re.compile(r"(?<![\w-])(chief|ceo|cto|cio|caio|cdo|vp|svp|evp|vice[- ]president|head)(?![\w-])", re.I)
+_DIRECTOR = re.compile(r"(?<![\w-])director(?![\w-])", re.I)
+_EXEC_DIRECTOR = re.compile(r"(?<![\w-])executive\s+director(?![\w-])", re.I)
+
+
+def auto_choice(title: str):
+    """The resume for a Director or Executive Director title, or None (every other title is asked about)."""
+    if _OTHER_LEVEL.search(title or ""):
+        return None
+    if _EXEC_DIRECTOR.search(title):
+        return EXEC_DIR
+    if _DIRECTOR.search(title):
+        return DIRECTOR
+    return None
 
 
 def _title_key(title: str) -> str:
@@ -57,8 +74,9 @@ def clear_choice(title: str, company: str = "") -> None:
 
 
 def resume_name(title: str, company: str = ""):
-    """The resume Raja picked for this application, or None (the Easy Apply form pauses and asks him every time)."""
-    return read_json(RULES_FILE, {}).get(_key(title, company)) or None
+    """The resume for this application: Raja's pick if he made one, else the automatic choice for a Director or
+    Executive Director title, else None (the application pauses and asks him)."""
+    return read_json(RULES_FILE, {}).get(_key(title, company)) or auto_choice(title)
 
 
 def stem(name: str) -> str:

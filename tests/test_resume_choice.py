@@ -20,8 +20,20 @@ class ResumeRules(unittest.TestCase):
         self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "VP Healthcare", "FDE", "Chief"])
         self.assertIn("ExecDir", resumes.EXEC_DIR)
 
-    def test_easy_apply_asks_even_for_a_title_the_wording_covers(self):
-        for t in ("VP of AI", "Director of AI", "Chief AI Officer"):
+    def test_director_and_executive_director_titles_choose_automatically(self):
+        self.assertEqual(resumes.resume_name("Director of AI", "Acme"), resumes.DIRECTOR)
+        self.assertEqual(resumes.resume_name("Senior Director, Machine Learning", "Acme"), resumes.DIRECTOR)
+        self.assertEqual(resumes.resume_name("Executive Director, AI", "Acme"), resumes.EXEC_DIR)
+        for t in ("VP / Director of AI", "Head of AI", "Chief AI Officer", "Sr. Manager of RPA"):
+            self.assertIsNone(resumes.resume_name(t, "Acme"), t)       # anything else is asked
+
+    def test_the_form_does_not_ask_for_a_director_title(self):
+        with mock.patch.object(easy_apply, "read_step", side_effect=RuntimeError("reached the form")):
+            with self.assertRaisesRegex(RuntimeError, "reached the form"):     # it went on to read the form, no question
+                easy_apply._run_form(None, "Director of AI", False, None, "Acme", {"steps": [], "stage": ""})
+
+    def test_easy_apply_asks_for_every_other_title(self):
+        for t in ("VP of AI", "VP / Director of AI", "Chief AI Officer"):
             self.assertIsNone(resumes.resume_name(t))
             r = easy_apply._run_form(None, t, False, None, None, {"steps": [], "stage": ""})
             self.assertEqual(r["qtype"], "resume")
