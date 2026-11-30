@@ -74,6 +74,15 @@ class ProcessRow(unittest.TestCase):
         self.assertEqual(ev["kind"], "question")
         self.assertIn("Do you hold a CISSP?", ev["body"])
 
+    def test_a_stop_with_no_question_says_why_and_shows_no_question_line(self):
+        res = {"status": "paused", "reason": "resume X is not on LinkedIn", "question": "", "steps": [], "learned": []}
+        submit_drafts.process_row(self.row, FakeOps(result=res), submit=True)
+        (ev,) = read_json("outbox.json", [])
+        self.assertIn("Could not finish", ev["subject"])
+        self.assertIn("resume X is not on LinkedIn", ev["body"])
+        self.assertNotIn("Question (word for word)", ev["body"])
+        self.assertNotIn("(none)", ev["body"])
+
     def test_a_reopened_draft_is_never_discarded_whatever_goes_wrong(self):
         for kwargs in ({"fill_error": RuntimeError("selector vanished")},
                        {"result": {"status": "skipped", "reason": "risk appetite", "steps": [], "learned": []}},

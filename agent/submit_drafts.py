@@ -53,9 +53,11 @@ def process_row(row: dict, ops, submit: bool) -> str:
         return f"{who}: dry run reached the review page with every answer filled; draft kept, nothing submitted"
     if status == "paused":
         if not (result.get("question") and questions.ask_and_report(row, result, link)):
-            reporter.enqueue("question", f"#{row['number']} Still needs your answer: {row['title']} at {row['company']}",
-                             f"Reopening the draft stopped again.\n\nQuestion (word for word):\n  {result.get('question') or '(none)'}"
-                             f"\n\nWhy: {result['reason']}\n{link}", email=False)
+            asked = result.get("question")
+            head = "Still needs your answer" if asked else "Could not finish"
+            body = ("Reopening the draft stopped again." + (f"\n\nQuestion (word for word):\n  {asked}" if asked else "")
+                    + f"\n\nWhy: {result['reason']}\n{link}")
+            reporter.enqueue("question", f"#{row['number']} {head}: {row['title']} at {row['company']}", body, email=False)
         return f"{who}: stopped again, {result['reason']} (question: {result.get('question')}); draft kept"
     return f"{who}: {status}: {result.get('reason')}; draft kept, nothing submitted"
 
