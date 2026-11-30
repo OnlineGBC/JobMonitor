@@ -37,6 +37,14 @@ class ResumeRules(unittest.TestCase):
         resumes.clear_choice("VP of AI")
         self.assertIsNone(resumes.resume_name("VP of AI"))
 
+    def test_a_pick_belongs_to_one_company(self):
+        resumes.set_title_rule("VP of AI", resumes.CHIEF, "Acme")
+        self.assertEqual(resumes.resume_name("VP of AI", "Acme"), resumes.CHIEF)
+        self.assertEqual(resumes.resume_name("VP of AI", "acme, inc"), None)
+        self.assertIsNone(resumes.resume_name("VP of AI", "Globex"))
+        resumes.clear_choice("VP of AI", "Acme")
+        self.assertIsNone(resumes.resume_name("VP of AI", "Acme"))
+
     def test_a_pick_applies_to_that_exact_title_only(self):
         self.assertIsNone(resumes.resume_name("Sr. Manager of RPA"))
         resumes.set_title_rule("Sr. Manager of RPA", resumes.DIRECTOR)
@@ -73,7 +81,7 @@ class ResumeQuestion(Base):
         with mock.patch("agent.scheduler.run_soon", return_value=True) as soon:
             ok, msg = questions.answer(self.q["id"], "Executive Director")
         self.assertTrue(ok)
-        self.assertEqual(resumes.resume_name("Sr. Manager of RPA"), resumes.EXEC_DIR)
+        self.assertEqual(resumes.resume_name("Sr. Manager of RPA", "Insight Global"), resumes.EXEC_DIR)
         self.assertEqual(questions.get(self.q["id"])["status"], "ANSWERED")
         self.assertIn(self.q["id"], [q["id"] for q in questions.answered_waiting()])
         soon.assert_called_once_with("applier")

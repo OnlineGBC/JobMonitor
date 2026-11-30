@@ -191,7 +191,7 @@ def answer(qid: str, value: str):
         return False, (f"'{v}' is not one of this question's choices ({', '.join(rec['options'])}). "
                        f"Reply again with ANSWER {rec['id']} and one of them.")
     if rec.get("type") == "resume":            # a resume choice: remembered for this exact job title, not a standing answer
-        resumes.set_title_rule(rec["title"], resumes.CHOICES[canonical])
+        resumes.set_title_rule(rec["title"], resumes.CHOICES[canonical], rec["company"])
         _update(rec["id"], status="ANSWERED", answer=canonical, answered=_now())
         try:
             from . import scheduler

@@ -111,7 +111,7 @@ def process_item(item: dict, ops) -> str:
             _log_screen(ops, jid)                  # before closing: the screen as it was when it failed
             ops.close(save=False)
             raise
-        resume = result.get("resume") or resumes.resume_name(title)
+        resume = result.get("resume") or resumes.resume_name(title, company)
 
         if result["status"] == "skipped":
             ops.close(save=False)

@@ -178,12 +178,12 @@ class FormStopped(RuntimeError):
 def run_form(page, title: str, allow_submit: bool = False, decide=answers.decide_answer, company: str = None) -> dict:
     """Fill the open Easy Apply form; if it breaks, say where (see _run_form for the result)."""
     progress = {"stage": "before the first page was read", "steps": []}
-    chosen = resumes.resume_name(title)
+    chosen = resumes.resume_name(title, company or "")
     try:
         result = _run_form(page, title, allow_submit, decide, company, progress)
         if result.get("status") in ("ready", "submitted", "skipped"):
             result["resume"] = chosen or ""
-            resumes.clear_choice(title)        # this application is done with the pick; the next one asks again
+            resumes.clear_choice(title, company or "")        # this application is done with the pick; the next one asks again
         return result
     except Exception as e:
         done = "; ".join(progress["steps"]) or "nothing was filled in yet"
@@ -198,12 +198,12 @@ def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
     allow_submit=True it also clicks Submit there, after submit_application's checks, and `company` is required.
     """
     steps, learned = progress["steps"], []
-    resume = resumes.resume_name(title)
+    resume = resumes.resume_name(title, company or "")
     if resume is None:
         return _paused(f"a resume must be chosen for '{title}'",
                        f"Which resume should be used for the job title '{title}'?",
                        options=list(resumes.CHOICES), qtype="resume")
-    resume_file = resumes.local_path(title)  # may be None: the resume can live on LinkedIn only
+    resume_file = resumes.local_path(title, company or "")  # may be None: the resume can live on LinkedIn only
     bank = answers.load_bank()
     for n in range(1, MAX_STEPS + 1):
         progress["stage"] = f"while reading form page {n}"

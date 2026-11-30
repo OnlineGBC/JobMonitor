@@ -25,7 +25,7 @@ DIRECTOR = "RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx"  # live
 DIRECTOR_COMPANY_SITE = "RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx"  # the Director file in resumes/
 CHIEF = "RajaGopalanChiefAI_DataOfficer.pdf"
 EXEC_DIR = "RajaGopalanExecDirEnterpriseAI_DataScience.docx"  # lives on LinkedIn only
-RULES_FILE = "resume_rules.json"            # {normalised job title: resume name} chosen by Raja
+RULES_FILE = "resume_rules.json"            # {normalised job title|company: resume name} chosen by Raja
 
 # The four resumes he can pick from (the names he uses, and the resume each one means).
 CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "Chief": CHIEF}
@@ -41,33 +41,34 @@ def _title_key(title: str) -> str:
     return re.sub(r"\W+", " ", (title or "").lower()).strip()
 
 
-def set_title_rule(title: str, resume: str) -> None:
-    """Record Raja's pick for this job title. It is used by the application it was asked for, then cleared."""
+def _key(title: str, company: str = "") -> str:
+    return f"{_title_key(title)}|{_title_key(company)}"
+
+
+def set_title_rule(title: str, resume: str, company: str = "") -> None:
+    """Record Raja's pick for this job at this company. It is used by that application, then cleared."""
     with locked("resume_rules"):
         rules = read_json(RULES_FILE, {})
-        rules[_title_key(title)] = resume
+        rules[_key(title, company)] = resume
         write_json(RULES_FILE, rules)
 
 
-def clear_choice(title: str) -> None:
-    """Forget the pick for this title: the next application asks again."""
+def clear_choice(title: str, company: str = "") -> None:
+    """Forget the pick for this job: the next application asks again."""
     with locked("resume_rules"):
         rules = read_json(RULES_FILE, {})
-        if rules.pop(_title_key(title), None) is not None:
+        if rules.pop(_key(title, company), None) is not None:
             write_json(RULES_FILE, rules)
 
 
-def resume_name(title: str):
+def resume_name(title: str, company: str = ""):
     """The resume Raja picked for this application, or None (the Easy Apply form pauses and asks him every time)."""
-    return read_json(RULES_FILE, {}).get(_title_key(title)) or None
+    return read_json(RULES_FILE, {}).get(_key(title, company)) or None
 
 
 def suggested_name(title: str):
-    """The resume the title's wording points to (or a pick he has recorded), or None. Easy Apply does not use this:
-    it always asks. Only company-site postings do, because there is nowhere to ask."""
-    chosen = resume_name(title)
-    if chosen:
-        return chosen
+    """The resume the title's wording points to, or None. Easy Apply does not use this: it always asks. Only
+    company-site postings do, because there is nowhere to ask."""
     # Most senior wins when a title carries several words, e.g. 'VP / Director' -> VP.
     if _CHIEF.search(title):
         return CHIEF
@@ -85,9 +86,9 @@ def stem(name: str) -> str:
     return re.sub(r"\.(docx?|pdf)$", "", name or "", flags=re.I).strip().lower()
 
 
-def local_path(title: str):
+def local_path(title: str, company: str = ""):
     """The resume file on disk for a title (any extension), or None if there is none."""
-    name = resume_name(title)
+    name = resume_name(title, company)
     if name is None:
         return None
     for p in sorted(RESUME_DIR.glob("*")):
