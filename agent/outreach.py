@@ -118,6 +118,17 @@ def create(kind: str, job_id: str, poster: str, poster_url: str, company: str, t
         return item
 
 
+def offer_invite(job_id: str, company: str, title: str, detail: dict) -> None:
+    """If the posting names a job poster, draft an invite and ask Raja to approve the exact text.
+
+    Nothing is sent here. Only the person tagged 'Job poster' gets a draft, never other team members.
+    """
+    poster, url = detail.get("poster"), detail.get("poster_url")
+    if not (poster and url) or find("invite", url, job_id):
+        return
+    announce(create("invite", job_id, poster, url, company, title))
+
+
 def announce(d: dict) -> None:
     """Show Raja a draft word for word and tell him how to answer. Nothing is sent by this."""
     from . import reporter

@@ -83,6 +83,17 @@ class ProcessRow(unittest.TestCase):
         self.assertNotIn("Question (word for word)", ev["body"])
         self.assertNotIn("(none)", ev["body"])
 
+    def test_a_finished_application_offers_an_invite_to_the_poster_once(self):
+        from agent import outreach
+        write_json(outreach.FILE, [])
+        poster = {"poster": "Lauren Overstreet", "poster_url": "https://www.linkedin.com/in/lauren-1/"}
+        for _ in range(2):
+            submit_drafts.process_row(self.row, FakeOps(detail=poster), submit=True)
+        drafts = [d for d in outreach.all_items() if d["poster_url"] == poster["poster_url"]]
+        self.assertEqual([d["kind"] for d in drafts], ["invite"])       # one draft, not two
+        submit_drafts.process_row(self.row, FakeOps(), submit=True)       # no poster: nothing more
+        self.assertEqual(len(outreach.all_items()), 1)
+
     def test_a_reopened_draft_is_never_discarded_whatever_goes_wrong(self):
         for kwargs in ({"fill_error": RuntimeError("selector vanished")},
                        {"result": {"status": "skipped", "reason": "risk appetite", "steps": [], "learned": []}},

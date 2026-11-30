@@ -16,7 +16,7 @@ import argparse
 import logging
 import sys
 
-from . import discovery, questions, reconcile, reporter, tracker
+from . import discovery, outreach, questions, reconcile, reporter, tracker
 from .store import locked, read_json, write_json
 
 REQUESTS = "finish_requests.json"        # applications Raja asked, in chat, to be finished: [{"number", "submit"}]
@@ -47,9 +47,11 @@ def process_row(row: dict, ops, submit: bool) -> str:
     status = result["status"]
     if status == "submitted":
         note = "LinkedIn confirmed it" if result.get("confirmed") else "LinkedIn did not show a confirmation yet"
+        outreach.offer_invite(row["job_id"], row["company"], row["title"], detail)
         return f"{who}: SUBMITTED ({note}); the reconcile step will verify it on your Applied list"
     ops.close(save=True)
     if status == "ready":
+        outreach.offer_invite(row["job_id"], row["company"], row["title"], detail)
         return f"{who}: dry run reached the review page with every answer filled; draft kept, nothing submitted"
     if status == "paused":
         if not (result.get("question") and questions.ask_and_report(row, result, link)):

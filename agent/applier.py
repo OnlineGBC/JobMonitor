@@ -45,18 +45,6 @@ def _book_and_report(item, number, kind, subject, body, note, resume):
     reporter.enqueue(kind, subject, body, needs_action=True, email=(kind != "question"))   # questions: WhatsApp only
 
 
-def _offer_outreach(item: dict, detail: dict) -> None:
-    """If the posting names a job poster, draft an invite and ask Raja to approve the exact text.
-
-    Nothing is sent here. Only the person tagged 'Job poster' gets a draft, never other team members.
-    """
-    poster, url = detail.get("poster"), detail.get("poster_url")
-    if not (poster and url) or outreach.find("invite", url, item["job_id"]):
-        return
-    d = outreach.create("invite", item["job_id"], poster, url, item["company"], item["title"])
-    outreach.announce(d)
-
-
 def _link(item) -> str:
     return item.get("url") or f"https://www.linkedin.com/jobs/view/{item['job_id']}/"
 
@@ -129,7 +117,7 @@ def process_item(item: dict, ops) -> str:
                          note="submitted by the agent; waiting for LinkedIn's confirmation (the reconcile step settles it)",
                          extra={"agent_submitted": True})
             queue_tool.set_status(jid, AWAITING)
-            _offer_outreach(item, detail)
+            outreach.offer_invite(jid, company, title, detail)
             return "submitted: waiting for LinkedIn's confirmation"
 
         saved = ops.close(save=True)
@@ -147,7 +135,7 @@ def process_item(item: dict, ops) -> str:
                 f"The form is filled to the review page and saved as a draft on LinkedIn.\n"
                 f"Open it, check it, and click Submit yourself:\n{_link(item)}\n\nWhat was filled:\n{steps}{tail}",
                 "filled to the review page; draft saved on LinkedIn", resume or "")
-            _offer_outreach(item, detail)
+            outreach.offer_invite(jid, company, title, detail)
             return "ready: draft saved"
         if not result.get("question") and "refused to submit" in result["reason"]:
             _book_and_report(
