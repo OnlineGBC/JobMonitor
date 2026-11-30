@@ -62,3 +62,8 @@ Learned from earlier applications (added automatically; edit or delete freely)
 - How many years of Software Development experience do you currently have? → 20
 - Have you tested pebble.bot? → No
 - When did you begin your tenure at the first company you joined after completing your studies? We are looking for a candidate with 25 years of work experience. → 1999
+- How many years of work experience do you have with Agentic AI Development? → 5
+- How many years of work experience do you have with Data Center Architecture? → 5
+- How many years of work experience do you have with NVIDIA AI? → 15
+- Hands-on experience serving and operating LLMs with Ollama and/or llama.cpp. → Yes
+- Hands-on experience developing MCP integrations. → Yes
