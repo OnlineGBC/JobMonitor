@@ -92,16 +92,14 @@ def process_item(item: dict, ops) -> str:
         number = None
 
         if detail.get("apply_type") != "Easy Apply":
-            number = next_number.reserve()
-            site_file = resumes.company_site_path(title)  # a file in resumes/, e.g. the SAP Director resume
-            site_resume = site_file.name if site_file else ""
-            _book_and_report(
-                item, number, "paused", f"#{number} Company-site application: {title} at {company}",
-                f"This posting applies on the company's own site, which the agent cannot fill yet.\n"
-                f"Apply here: {_link(item)}\n"
-                f"Resume to upload (from the resumes folder): {site_resume or 'none (no rule for this title)'}",
-                "company-site application (not automated)", site_resume)
-            return "paused: company site"
+            number = next_number.reserve()      # the resume question goes out now; the company-site report follows the answer
+            row = tracker.book(number, company, title, jid, AWAITING, url=_link(item), resume="",
+                               note="company-site application (not automated): waiting for the resume choice")
+            queue_tool.set_status(jid, AWAITING)
+            questions.ask_and_report(row, {"question": f"Which resume should be used for the job title '{title}'?",
+                                           "options": list(resumes.CHOICES), "qtype": "resume", "site": True,
+                                           "reason": "company-site application: a resume must be chosen"}, _link(item))
+            return "paused: company site, asking which resume"
 
         ops.open_form(_link(item))
         auto = submit_mode()

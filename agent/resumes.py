@@ -1,17 +1,15 @@
 """Choose the resume for a job title.
 
-Easy Apply: every application asks Raja on WhatsApp which resume to use; the pick is used for that application
-and then cleared (set_title_rule / clear_choice).
-Company sites cannot ask, so they use the title's wording (suggested_name): VP titles -> VP resume; Director
-family -> Director resume; Executive Director -> Executive Director resume; Chief -> Chief; Head -> VP;
-CEO -> Chief.
+Every application asks Raja on WhatsApp which resume to use. On Easy Apply the pick is used for that application
+and then cleared (set_title_rule / clear_choice); on a company-site posting the answer names the file to upload
+(company_site_file).
 
 Two places a resume is used, with two rules:
   * LinkedIn Easy Apply: select a resume ALREADY UPLOADED there, matched by name (extension ignored: docx
     and pdf hold the same content). For Director that is '...Dir-SystemArchitectEnterpriseAI_DataScience',
     which is not on disk, so it is never uploaded. A resume missing from LinkedIn is uploaded only when a
     file with that name exists in resumes/ (local_path).
-  * Company sites: upload a file from resumes/ (company_site_path). For Director that is the SAP resume.
+  * Company sites: upload a file from resumes/ (company_site_file). For Director that is the SAP resume.
 BDO and FDE are reserved for later.
 """
 import re
@@ -29,12 +27,6 @@ RULES_FILE = "resume_rules.json"            # {normalised job title|company: res
 
 # The four resumes he can pick from (the names he uses, and the resume each one means).
 CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "Chief": CHIEF}
-
-_CHIEF = re.compile(r"(?<![\w-])(chief|ceo|cto|cio|caio|cdo)(?![\w-])", re.I)
-_VP = re.compile(r"(?<![\w-])(vp|svp|evp|vice[- ]president)(?![\w-])", re.I)
-_HEAD = re.compile(r"(?<![\w-])head(?![\w-])", re.I)
-_DIRECTOR = re.compile(r"(?<![\w-])director(?![\w-])", re.I)
-_EXEC_DIRECTOR = re.compile(r"(?<![\w-])executive\s+director(?![\w-])", re.I)
 
 
 def _title_key(title: str) -> str:
@@ -66,21 +58,6 @@ def resume_name(title: str, company: str = ""):
     return read_json(RULES_FILE, {}).get(_key(title, company)) or None
 
 
-def suggested_name(title: str):
-    """The resume the title's wording points to, or None. Easy Apply does not use this: it always asks. Only
-    company-site postings do, because there is nowhere to ask."""
-    # Most senior wins when a title carries several words, e.g. 'VP / Director' -> VP.
-    if _CHIEF.search(title):
-        return CHIEF
-    if _VP.search(title) or _HEAD.search(title):
-        return VP
-    if _EXEC_DIRECTOR.search(title):
-        return EXEC_DIR
-    if _DIRECTOR.search(title):
-        return DIRECTOR
-    return None
-
-
 def stem(name: str) -> str:
     """Name without its docx/doc/pdf extension, lower-cased: how resumes are matched."""
     return re.sub(r"\.(docx?|pdf)$", "", name or "", flags=re.I).strip().lower()
@@ -97,13 +74,10 @@ def local_path(title: str, company: str = ""):
     return None
 
 
-def company_site_path(title: str):
-    """The file in resumes/ to upload on a company's own site, or None if no rule applies.
+def company_site_file(name: str):
+    """The file in resumes/ to upload on a company's own site for this resume, or None if it is not on disk.
 
-    Same choice as local_path, except Director uses the SAP Director resume that is on disk.
+    Same as local_path, except Director uses the SAP Director resume that is on disk.
     """
-    name = suggested_name(title)
-    if name is None:
-        return None
     wanted = DIRECTOR_COMPANY_SITE if name == DIRECTOR else name
     return next((p for p in sorted(RESUME_DIR.glob("*")) if stem(p.name) == stem(wanted)), None)

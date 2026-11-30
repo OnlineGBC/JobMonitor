@@ -87,7 +87,7 @@ def ask(row: dict, result: dict, link: str):
             return same, False
         rec = {"id": uuid.uuid4().hex[:8], "number": row["number"], "job_id": str(row["job_id"]),
                "company": row["company"], "title": row["title"], "link": link, "question": question,
-               "options": options, "type": "resume" if result.get("qtype") == "resume" else ("choice" if options else "text"),
+               "options": options, "site": bool(result.get("site")), "type": "resume" if result.get("qtype") == "resume" else ("choice" if options else "text"),
                "status": "OPEN",
                "asked": _now(), "answer": None, "answered": None, "done": False}
         items.append(rec)
@@ -134,7 +134,7 @@ def message(rec: dict, reason: str, steps: str = "", tail: str = "") -> dict:
              f"standing answer for exactly this question, then the application is finished.")
     if rec.get("type") == "resume":
         whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n\nWhich resume should "
-                    f"be used for '{title}'? Tap Choose resume and pick one, or use WhatsApp's Reply on this "
+                    f"be used for '{title}'{' (a company-site posting: you apply on their site)' if rec.get('site') else ''}? Tap Choose resume and pick one, or use WhatsApp's Reply on this "
                     f"message (for example: use the Director resume). You are asked for every application.")
     else:
         whatsapp = (f"#{n} needs your answer\n{title} at {company}\n\nQuestion:\n{rec['question']}\n\n"
@@ -190,6 +190,17 @@ def answer(qid: str, value: str):
     if canonical is None:
         return False, (f"'{v}' is not one of this question's choices ({', '.join(rec['options'])}). "
                        f"Reply again with ANSWER {rec['id']} and one of them.")
+    if rec.get("site"):                        # company-site posting: the answer names the file to upload
+        file = resumes.company_site_file(resumes.CHOICES[canonical])
+        tracker.set_resume(rec["number"], file.name if file else resumes.CHOICES[canonical])
+        _update(rec["id"], status="ANSWERED", answer=canonical, answered=_now(), done=True)
+        upload = (f"Resume to upload (from the resumes folder): {file.name}" if file else
+                  f"The {canonical} resume is not in the resumes folder, so the agent has no file to name; upload it yourself.")
+        reporter.enqueue("paused", f"#{rec['number']} Company-site application: {rec['title']} at {rec['company']}",
+                         f"This posting applies on the company's own site, which the agent cannot fill yet.\n"
+                         f"Apply here: {rec['link']}\n{upload}", needs_action=True)
+        return True, (f"Using the {canonical} resume for {rec['title']} at {rec['company']}. The application details "
+                      f"are on their way to you.")
     if rec.get("type") == "resume":            # a resume choice: remembered for this exact job title, not a standing answer
         resumes.set_title_rule(rec["title"], resumes.CHOICES[canonical], rec["company"])
         _update(rec["id"], status="ANSWERED", answer=canonical, answered=_now())

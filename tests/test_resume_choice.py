@@ -20,11 +20,6 @@ class ResumeRules(unittest.TestCase):
         self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "Chief"])
         self.assertIn("ExecDir", resumes.EXEC_DIR)
 
-    def test_company_sites_use_the_wording_of_the_title(self):
-        self.assertEqual(resumes.suggested_name("Executive Director, AI"), resumes.EXEC_DIR)
-        self.assertEqual(resumes.suggested_name("Director of AI"), resumes.DIRECTOR)
-        self.assertEqual(resumes.suggested_name("Chief AI Officer"), resumes.CHIEF)
-
     def test_easy_apply_asks_even_for_a_title_the_wording_covers(self):
         for t in ("VP of AI", "Director of AI", "Chief AI Officer"):
             self.assertIsNone(resumes.resume_name(t))
@@ -133,6 +128,26 @@ class PickListSending(unittest.TestCase):
                          send_buttons=lambda *a: calls.append(("buttons",)) or True,
                          send_list=lambda t, label, rows: calls.append(("list", t, label, rows)) or True)
         self.assertEqual(calls, [("list", "Which resume?", "Choose resume", [("ANSWER q Director", "Director")])])
+
+
+class CompanySiteQuestion(Base):
+    def setUp(self):
+        super().setUp()
+        write_json(reporter.OUTBOX, [])
+        row = tracker.book(103, "Globex", "VP of AI", "555", "AWAITING RAJA", url="u", resume="", note="x")
+        r = {"question": "Which resume?", "options": list(resumes.CHOICES), "qtype": "resume", "site": True}
+        self.q, _ = questions.ask(row, r, "https://linkedin.com/jobs/view/555/")
+
+    def test_answering_names_the_file_and_sends_the_report_without_queueing_the_applier(self):
+        with mock.patch("agent.scheduler.run_soon", return_value=True) as soon:
+            ok, _ = questions.answer(self.q["id"], "VP")
+        self.assertTrue(ok)
+        soon.assert_not_called()
+        self.assertTrue(questions.get(self.q["id"])["done"])
+        self.assertEqual(resumes.company_site_file(resumes.VP).name, tracker.rows()[-1]["resume"])
+        sent = [e for e in reporter.read_json(reporter.OUTBOX, []) if "Company-site" in e["subject"]]
+        self.assertEqual(len(sent), 1)
+        self.assertIn(resumes.company_site_file(resumes.VP).name, sent[0]["body"])
 
 
 class FinishFromChat(Base):

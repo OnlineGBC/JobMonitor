@@ -46,6 +46,16 @@ def settle(number: int, status: str, note: str) -> dict:
         return row
 
 
+def set_resume(number: int, resume: str) -> None:
+    """Record the resume chosen for an application."""
+    with locked("tracker"):
+        rows_ = read_json(FILE, [])
+        for r in rows_:
+            if r["number"] == number:
+                r["resume"] = resume
+        write_json(FILE, rows_)
+
+
 def mark_reminded(number: int) -> None:
     """Remember that the one reminder for this row was sent."""
     with locked("tracker"):

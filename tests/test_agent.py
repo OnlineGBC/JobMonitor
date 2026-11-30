@@ -677,34 +677,24 @@ class Applier(unittest.TestCase):
         q = {"label": label, "type": "text", "required": True, **kw}
         return answers.decide_answer(q, bank="Always Yes", client=self.fake(reply))
 
-    def test_resume_mapping(self):
+    def test_resume_files(self):
         from agent import resumes
-        n = resumes.suggested_name
-        self.assertEqual(n("VP of AI"), resumes.VP)
-        self.assertEqual(n("Associate Vice President, AI"), resumes.VP)
-        self.assertEqual(n("Head of AI"), resumes.VP)
-        self.assertEqual(n("Director, Machine Learning"), resumes.DIRECTOR)
-        self.assertEqual(n("Chief AI Officer"), resumes.CHIEF)
-        self.assertEqual(n("Fractional CTO"), resumes.CHIEF)
-        self.assertEqual(n("CEO"), resumes.CHIEF)
-        self.assertEqual(n("VP / Director of AI"), resumes.VP)
-        self.assertIsNone(n("Senior AI Engineer"))
         # VP and Chief resumes exist on disk (any extension); the Director resume lives on LinkedIn only
-        resumes.set_title_rule("VP of AI", resumes.VP)
-        resumes.set_title_rule("Chief AI Officer", resumes.CHIEF)
-        resumes.set_title_rule("Director of AI", resumes.DIRECTOR)
-        self.addCleanup(lambda: [resumes.clear_choice(t) for t in ("VP of AI", "Chief AI Officer", "Director of AI")])
-        self.assertTrue(resumes.local_path("VP of AI").exists())
-        self.assertTrue(resumes.local_path("Chief AI Officer").exists())
-        self.assertIsNone(resumes.local_path("Director of AI"))
+        resumes.set_title_rule("VP of AI", resumes.VP, "Acme")
+        resumes.set_title_rule("Chief AI Officer", resumes.CHIEF, "Acme")
+        resumes.set_title_rule("Director of AI", resumes.DIRECTOR, "Acme")
+        self.addCleanup(lambda: [resumes.clear_choice(t, "Acme") for t in ("VP of AI", "Chief AI Officer", "Director of AI")])
+        self.assertTrue(resumes.local_path("VP of AI", "Acme").exists())
+        self.assertTrue(resumes.local_path("Chief AI Officer", "Acme").exists())
+        self.assertIsNone(resumes.local_path("Director of AI", "Acme"))
         self.assertIn("DataScience", resumes.DIRECTOR)
         self.assertNotIn("SAP", resumes.DIRECTOR)
         # company sites upload a file from resumes/: Director uses the SAP Director resume on disk
-        self.assertEqual(resumes.company_site_path("Director of AI").name, resumes.DIRECTOR_COMPANY_SITE)
-        self.assertTrue(resumes.company_site_path("Director of AI").exists())
-        self.assertEqual(resumes.company_site_path("VP of AI"), resumes.local_path("VP of AI"))
-        self.assertEqual(resumes.company_site_path("Chief AI Officer"), resumes.local_path("Chief AI Officer"))
-        self.assertIsNone(resumes.company_site_path("Senior AI Engineer"))
+        self.assertEqual(resumes.company_site_file(resumes.DIRECTOR).name, resumes.DIRECTOR_COMPANY_SITE)
+        self.assertTrue(resumes.company_site_file(resumes.DIRECTOR).exists())
+        self.assertEqual(resumes.company_site_file(resumes.VP), resumes.local_path("VP of AI", "Acme"))
+        self.assertEqual(resumes.company_site_file(resumes.CHIEF), resumes.local_path("Chief AI Officer", "Acme"))
+        self.assertIsNone(resumes.company_site_file(resumes.EXEC_DIR))   # lives on LinkedIn only
 
     def test_hard_blockers(self):
         self.assertEqual(self.ans("What is your risk appetite?", required=False)["action"], "skip_application")

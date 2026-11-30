@@ -104,22 +104,30 @@ class ApplierTests(unittest.TestCase):
             self.assertIsNone(self.status())
         self.assertEqual(self.outbox(), [])
 
-    def test_company_site_applications_pause_with_a_link(self):
+    def test_company_site_applications_ask_which_resume_first(self):
         ops = FakeOps(detail={"apply_type": "Apply"})
-        self.assertEqual(applier.process_item(self.item, ops), "paused: company site")
+        self.assertEqual(applier.process_item(self.item, ops), "paused: company site, asking which resume")
         self.assertNotIn("open_form", ops.calls)
-        self.assertIn(LINK, self.outbox()[0]["body"])
-        self.assertEqual(tracker.rows()[0]["note"], "company-site application (not automated)")
+        self.assertEqual(self.outbox()[0]["kind"], "question")
+        self.assertEqual(tracker.rows()[0]["note"], "company-site application (not automated): waiting for the resume choice")
+        self.assertEqual(self.status(), "AWAITING RAJA")
 
-    def test_company_site_director_report_names_the_sap_resume_on_disk(self):
+    def test_company_site_answer_sends_the_link_and_the_sap_director_file_on_disk(self):
+        from agent import questions
         write_json("pending_survivors.json", [])
         write_json("tracker.json", [])
+        write_json(questions.FILE, [])
         queue_tool.add({"job_id": "77", "title": "Director of AI", "company": "Globex", "workplace": "Remote"})
         item = queue_tool.claim()
-        self.assertEqual(applier.process_item(item, FakeOps(detail={"apply_type": "Apply"})), "paused: company site")
-        body = self.outbox()[-1]["body"]
-        self.assertIn("RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx", body)
-        self.assertNotIn("DataScience", body)  # the LinkedIn-only Director resume cannot be uploaded elsewhere
+        applier.process_item(item, FakeOps(detail={"apply_type": "Apply"}))
+        q = questions.open_questions()[0]
+        self.assertTrue(q["site"])
+        self.assertTrue(questions.answer(q["id"], "Director")[0])
+        sent = self.outbox()[-1]
+        self.assertEqual(sent["kind"], "paused")
+        self.assertIn("RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx", sent["body"])
+        self.assertIn("linkedin.com/jobs/view/77", sent["body"])
+        self.assertNotIn("DataScience", sent["body"])  # the LinkedIn-only Director resume cannot be uploaded elsewhere
         self.assertEqual(tracker.rows()[-1]["resume"], "RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx")
 
     def test_failures_retry_then_ask_for_help_without_using_a_number(self):
