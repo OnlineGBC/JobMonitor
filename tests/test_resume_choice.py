@@ -44,6 +44,12 @@ class ResumeRules(unittest.TestCase):
         resumes.clear_choice("VP of AI")
         self.assertIsNone(resumes.resume_name("VP of AI"))
 
+    def test_a_pick_saved_under_an_old_resume_name_is_ignored(self):
+        resumes.set_title_rule("Director of AI", "RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx", "Acme")
+        self.assertEqual(resumes.resume_name("Director of AI", "Acme"), resumes.DIRECTOR)
+        resumes.set_title_rule("Head of AI", "RajaGopalanOld.docx", "Acme")
+        self.assertIsNone(resumes.resume_name("Head of AI", "Acme"))     # no automatic choice: it asks again
+
     def test_a_pick_belongs_to_one_company(self):
         resumes.set_title_rule("VP of AI", resumes.CHIEF, "Acme")
         self.assertEqual(resumes.resume_name("VP of AI", "Acme"), resumes.CHIEF)

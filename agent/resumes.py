@@ -76,7 +76,10 @@ def clear_choice(title: str, company: str = "") -> None:
 def resume_name(title: str, company: str = ""):
     """The resume for this application: Raja's pick if he made one, else the automatic choice for a Director or
     Executive Director title, else None (the application pauses and asks him)."""
-    return read_json(RULES_FILE, {}).get(_key(title, company)) or auto_choice(title)
+    picked = read_json(RULES_FILE, {}).get(_key(title, company))
+    if picked in CHOICES.values():             # a pick saved under an older resume name no longer exists: ignore it
+        return picked
+    return auto_choice(title)
 
 
 def stem(name: str) -> str:
