@@ -82,11 +82,16 @@ class ResumeChoice(unittest.TestCase):
 
     def test_director_uses_the_resume_already_on_linkedin_and_never_uploads(self):
         from agent import resumes
+        resumes.set_title_rule("Director of AI", resumes.DIRECTOR)
+        self.addCleanup(resumes.clear_choice, "Director of AI")
         self.assertEqual(easy_apply.stem(resumes.resume_name("Director of AI")),
                          easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx"))
         self.assertIsNone(resumes.local_path("Director of AI"))  # nothing on disk to upload
 
     def test_run_form_pauses_when_the_resume_is_unavailable(self):
+        from agent import resumes
+        resumes.set_title_rule("Director of AI", resumes.DIRECTOR)
+        self.addCleanup(resumes.clear_choice, "Director of AI")
         step = {"page": [2, 4], "errors": [], "buttons_info": [],
                 "fields": [self.group("RajaGopalanVPEnterpriseAI_DataScience.docx")]}
         original = easy_apply.read_step

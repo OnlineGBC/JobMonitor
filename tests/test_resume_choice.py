@@ -20,12 +20,24 @@ class ResumeRules(unittest.TestCase):
         self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "Chief"])
         self.assertIn("ExecDir", resumes.EXEC_DIR)
 
-    def test_an_executive_director_title_uses_the_executive_director_resume(self):
-        self.assertEqual(resumes.resume_name("Executive Director, AI"), resumes.EXEC_DIR)
-        self.assertEqual(resumes.resume_name("Director of AI"), resumes.DIRECTOR)
-        self.assertEqual(resumes.resume_name("Chief AI Officer"), resumes.CHIEF)
+    def test_company_sites_use_the_wording_of_the_title(self):
+        self.assertEqual(resumes.suggested_name("Executive Director, AI"), resumes.EXEC_DIR)
+        self.assertEqual(resumes.suggested_name("Director of AI"), resumes.DIRECTOR)
+        self.assertEqual(resumes.suggested_name("Chief AI Officer"), resumes.CHIEF)
 
-    def test_a_remembered_choice_applies_to_that_exact_title_only(self):
+    def test_easy_apply_asks_even_for_a_title_the_wording_covers(self):
+        for t in ("VP of AI", "Director of AI", "Chief AI Officer"):
+            self.assertIsNone(resumes.resume_name(t))
+            r = easy_apply._run_form(None, t, False, None, None, {"steps": [], "stage": ""})
+            self.assertEqual(r["qtype"], "resume")
+
+    def test_a_pick_is_used_once_then_cleared(self):
+        resumes.set_title_rule("VP of AI", resumes.CHIEF)
+        self.assertEqual(resumes.resume_name("VP of AI"), resumes.CHIEF)
+        resumes.clear_choice("VP of AI")
+        self.assertIsNone(resumes.resume_name("VP of AI"))
+
+    def test_a_pick_applies_to_that_exact_title_only(self):
         self.assertIsNone(resumes.resume_name("Sr. Manager of RPA"))
         resumes.set_title_rule("Sr. Manager of RPA", resumes.DIRECTOR)
         self.assertEqual(resumes.resume_name("Sr. Manager of RPA"), resumes.DIRECTOR)

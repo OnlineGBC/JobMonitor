@@ -679,7 +679,7 @@ class Applier(unittest.TestCase):
 
     def test_resume_mapping(self):
         from agent import resumes
-        n = resumes.resume_name
+        n = resumes.suggested_name
         self.assertEqual(n("VP of AI"), resumes.VP)
         self.assertEqual(n("Associate Vice President, AI"), resumes.VP)
         self.assertEqual(n("Head of AI"), resumes.VP)
@@ -690,6 +690,10 @@ class Applier(unittest.TestCase):
         self.assertEqual(n("VP / Director of AI"), resumes.VP)
         self.assertIsNone(n("Senior AI Engineer"))
         # VP and Chief resumes exist on disk (any extension); the Director resume lives on LinkedIn only
+        resumes.set_title_rule("VP of AI", resumes.VP)
+        resumes.set_title_rule("Chief AI Officer", resumes.CHIEF)
+        resumes.set_title_rule("Director of AI", resumes.DIRECTOR)
+        self.addCleanup(lambda: [resumes.clear_choice(t) for t in ("VP of AI", "Chief AI Officer", "Director of AI")])
         self.assertTrue(resumes.local_path("VP of AI").exists())
         self.assertTrue(resumes.local_path("Chief AI Officer").exists())
         self.assertIsNone(resumes.local_path("Director of AI"))

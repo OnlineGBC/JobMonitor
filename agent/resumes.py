@@ -1,8 +1,10 @@
 """Choose the resume for a job title.
 
-Spec: VP titles -> VP resume; Director family -> Director resume; Executive Director -> Executive Director
-resume; Chief -> Chief; Head -> VP; CEO -> Chief. A title with no rule is asked about on WhatsApp, and the
-answer is remembered for that exact title (set_title_rule).
+Easy Apply: every application asks Raja on WhatsApp which resume to use; the pick is used for that application
+and then cleared (set_title_rule / clear_choice).
+Company sites cannot ask, so they use the title's wording (suggested_name): VP titles -> VP resume; Director
+family -> Director resume; Executive Director -> Executive Director resume; Chief -> Chief; Head -> VP;
+CEO -> Chief.
 
 Two places a resume is used, with two rules:
   * LinkedIn Easy Apply: select a resume ALREADY UPLOADED there, matched by name (extension ignored: docx
@@ -40,16 +42,30 @@ def _title_key(title: str) -> str:
 
 
 def set_title_rule(title: str, resume: str) -> None:
-    """Remember Raja's choice: this exact job title always uses `resume`."""
+    """Record Raja's pick for this job title. It is used by the application it was asked for, then cleared."""
     with locked("resume_rules"):
         rules = read_json(RULES_FILE, {})
         rules[_title_key(title)] = resume
         write_json(RULES_FILE, rules)
 
 
+def clear_choice(title: str) -> None:
+    """Forget the pick for this title: the next application asks again."""
+    with locked("resume_rules"):
+        rules = read_json(RULES_FILE, {})
+        if rules.pop(_title_key(title), None) is not None:
+            write_json(RULES_FILE, rules)
+
+
 def resume_name(title: str):
-    """Return the resume name for a title, or None when no rule applies (pause and ask)."""
-    chosen = read_json(RULES_FILE, {}).get(_title_key(title))     # a choice he made for this exact title
+    """The resume Raja picked for this application, or None (the Easy Apply form pauses and asks him every time)."""
+    return read_json(RULES_FILE, {}).get(_title_key(title)) or None
+
+
+def suggested_name(title: str):
+    """The resume the title's wording points to (or a pick he has recorded), or None. Easy Apply does not use this:
+    it always asks. Only company-site postings do, because there is nowhere to ask."""
+    chosen = resume_name(title)
     if chosen:
         return chosen
     # Most senior wins when a title carries several words, e.g. 'VP / Director' -> VP.
@@ -85,7 +101,7 @@ def company_site_path(title: str):
 
     Same choice as local_path, except Director uses the SAP Director resume that is on disk.
     """
-    name = resume_name(title)
+    name = suggested_name(title)
     if name is None:
         return None
     wanted = DIRECTOR_COMPANY_SITE if name == DIRECTOR else name

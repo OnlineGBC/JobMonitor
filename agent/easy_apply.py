@@ -178,8 +178,13 @@ class FormStopped(RuntimeError):
 def run_form(page, title: str, allow_submit: bool = False, decide=answers.decide_answer, company: str = None) -> dict:
     """Fill the open Easy Apply form; if it breaks, say where (see _run_form for the result)."""
     progress = {"stage": "before the first page was read", "steps": []}
+    chosen = resumes.resume_name(title)
     try:
-        return _run_form(page, title, allow_submit, decide, company, progress)
+        result = _run_form(page, title, allow_submit, decide, company, progress)
+        if result.get("status") in ("ready", "submitted", "skipped"):
+            result["resume"] = chosen or ""
+            resumes.clear_choice(title)        # this application is done with the pick; the next one asks again
+        return result
     except Exception as e:
         done = "; ".join(progress["steps"]) or "nothing was filled in yet"
         raise FormStopped(f"the application form closed or stopped responding {progress['stage']}. "
@@ -195,7 +200,7 @@ def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
     steps, learned = progress["steps"], []
     resume = resumes.resume_name(title)
     if resume is None:
-        return _paused(f"no resume rule for the title '{title}'",
+        return _paused(f"a resume must be chosen for '{title}'",
                        f"Which resume should be used for the job title '{title}'?",
                        options=list(resumes.CHOICES), qtype="resume")
     resume_file = resumes.local_path(title)  # may be None: the resume can live on LinkedIn only

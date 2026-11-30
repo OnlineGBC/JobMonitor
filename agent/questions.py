@@ -133,9 +133,9 @@ def message(rec: dict, reason: str, steps: str = "", tail: str = "") -> dict:
              f"HOW TO ANSWER: {how_to_answer(rec)}\nOr use the Questions page in JobMonitor. Your answer is saved as a "
              f"standing answer for exactly this question, then the application is finished.")
     if rec.get("type") == "resume":
-        whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n\nThe agent has no rule for which resume to "
-                    f"use for the job title '{title}'. Tap Choose resume and pick one, or use WhatsApp's Reply on this "
-                    f"message (for example: use the Director resume). Your choice is remembered for this exact title.")
+        whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n\nWhich resume should "
+                    f"be used for '{title}'? Tap Choose resume and pick one, or use WhatsApp's Reply on this "
+                    f"message (for example: use the Director resume). You are asked for every application.")
     else:
         whatsapp = (f"#{n} needs your answer\n{title} at {company}\n\nQuestion:\n{rec['question']}\n\n"
                 + ("Tap an answer below, or use WhatsApp's Reply on this message to type it." if rec.get("options") else
@@ -198,7 +198,7 @@ def answer(qid: str, value: str):
             scheduler.run_soon("applier")
         except Exception:
             pass
-        return True, (f"Using the {canonical} resume for '{rec['title']}' (remembered for that exact title). The application "
+        return True, (f"Using the {canonical} resume for '{rec['title']}' at {rec['company']}. The application "
                       f"at {rec['company']} will be finished on the next applier run, usually within a minute or two.")
     if len(canonical) > MAX_ANSWER_LENGTH:
         return False, f"That answer is {len(canonical)} characters; the limit is {MAX_ANSWER_LENGTH}."

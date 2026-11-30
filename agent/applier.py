@@ -89,7 +89,6 @@ def process_item(item: dict, ops) -> str:
             queue_tool.remove(jid)
             return "already applied"
 
-        resume = resumes.resume_name(title)
         number = None
 
         if detail.get("apply_type") != "Easy Apply":
@@ -112,6 +111,7 @@ def process_item(item: dict, ops) -> str:
             _log_screen(ops, jid)                  # before closing: the screen as it was when it failed
             ops.close(save=False)
             raise
+        resume = result.get("resume") or resumes.resume_name(title)
 
         if result["status"] == "skipped":
             ops.close(save=False)
