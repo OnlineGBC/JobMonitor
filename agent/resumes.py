@@ -6,7 +6,7 @@ and then cleared (set_title_rule / clear_choice); on a company-site posting the 
 
 Two places a resume is used, with two rules:
   * LinkedIn Easy Apply: select a resume ALREADY UPLOADED there, matched by name (extension ignored: docx
-    and pdf hold the same content). For Director that is '...Dir-SystemArchitectEnterpriseAI_DataScience',
+    and pdf hold the same content). For Director that is '...Dir-SystemArchitectEnterpriseAI',
     which is not on disk, so it is never uploaded. A resume missing from LinkedIn is uploaded only when a
     file with that name exists in resumes/ (local_path).
   * Company sites: upload a file from resumes/ (company_site_file). For Director that is the SAP resume.
@@ -19,14 +19,17 @@ from .store import locked, read_json, write_json
 
 RESUME_DIR = Path(__file__).resolve().parent.parent / "resumes"
 VP = "RajaGopalanVPEnterpriseAI_DataScience.pdf"
-DIRECTOR = "RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx"  # lives on LinkedIn only
+DIRECTOR = "RajaGopalanDir-SystemArchitectEnterpriseAI.pdf"  # lives on LinkedIn only
 DIRECTOR_COMPANY_SITE = "RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx"  # the Director file in resumes/
 CHIEF = "RajaGopalanChiefAI_DataOfficer.pdf"
-EXEC_DIR = "RajaGopalanExecDirEnterpriseAI_DataScience.docx"  # lives on LinkedIn only
+EXEC_DIR = "RajaGopalanExecDirEnterpriseAI_DataScience.pdf"  # lives on LinkedIn only
+VP_HEALTHCARE = "RajaGopalanVPEnterpriseAI_DataScience_Healthcare.pdf"  # lives on LinkedIn only
+FDE = "RajaGopalan-FDE-AI-Architect.docx"
 RULES_FILE = "resume_rules.json"            # {normalised job title|company: resume name} chosen by Raja
 
-# The four resumes he can pick from (the names he uses, and the resume each one means).
-CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "Chief": CHIEF}
+# The resumes he can pick from (LinkedIn's list as of 2026-11-30, plus Chief, which is in resumes/ only) (the names he uses, and the resume each one means).
+CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "VP Healthcare": VP_HEALTHCARE,
+           "FDE": FDE, "Chief": CHIEF}
 
 
 def _title_key(title: str) -> str:

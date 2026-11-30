@@ -96,7 +96,7 @@ def ask(row: dict, result: dict, link: str):
 
 
 def pick_list(rec: dict):
-    """For a 'which resume?' question: the rows of a WhatsApp pick-list (four resumes do not fit on three buttons),
+    """For a 'which resume?' question: the rows of a WhatsApp pick-list (the resumes do not fit on three buttons),
     as [(id, title)]. None for any other question."""
     if rec.get("type") != "resume":
         return None

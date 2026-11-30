@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("AGENT_DATA_DIR", tempfile.mkdtemp())
 
-from agent import easy_apply  # noqa: E402
+from agent import easy_apply, resumes  # noqa: E402
 from agent.store import write_json  # noqa: E402
 
 STUB = SimpleNamespace(wait_for_timeout=lambda ms: None)   # a page that only needs to wait
@@ -129,6 +129,7 @@ class RunFormSubmitGate(unittest.TestCase):
                 "buttons_info": [{"text": "Submit application", "en": "Submit application", "role": "submit"}],
                 "text": "Review your application"}
         calls = []
+        resumes.set_title_rule("VP of AI", resumes.VP, kwargs.get("company") or "")   # the form asks for a pick first
         real_read, real_submit = easy_apply.read_step, easy_apply.submit_application
         easy_apply.read_step = lambda page: step
         easy_apply.submit_application = lambda page, company, label: calls.append((company, label)) or \
@@ -151,6 +152,7 @@ class RunFormSubmitGate(unittest.TestCase):
     def test_allow_submit_without_a_company_is_refused_not_submitted(self):
         real = easy_apply.submit_application      # use the REAL guard, which refuses an empty company
         easy_apply.submit_application = real
+        resumes.set_title_rule("VP of AI", resumes.VP)
         step = {"page": [4, 4], "errors": [], "fields": [], "text": "x",
                 "buttons_info": [{"text": "Submit application", "en": "Submit application", "role": "submit"}]}
         real_read = easy_apply.read_step

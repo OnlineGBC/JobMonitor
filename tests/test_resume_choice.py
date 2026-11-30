@@ -16,8 +16,8 @@ class ResumeRules(unittest.TestCase):
         write_json(resumes.RULES_FILE, {})
         self.addCleanup(lambda: write_json(resumes.RULES_FILE, {}))
 
-    def test_four_resumes_are_offered(self):
-        self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "Chief"])
+    def test_the_linkedin_resumes_are_offered(self):
+        self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "VP Healthcare", "FDE", "Chief"])
         self.assertIn("ExecDir", resumes.EXEC_DIR)
 
     def test_easy_apply_asks_even_for_a_title_the_wording_covers(self):
@@ -64,10 +64,10 @@ class ResumeQuestion(Base):
         r = easy_apply._run_form(None, row["title"], False, None, None, {"steps": [], "stage": ""})
         self.q, _ = questions.ask(row, r, "link")
 
-    def test_it_is_a_resume_question_with_a_four_row_pick_list(self):
+    def test_it_is_a_resume_question_with_a_pick_list(self):
         self.assertEqual(self.q["type"], "resume")
         rows = questions.pick_list(self.q)
-        self.assertEqual([t for _, t in rows], ["Director", "Executive Director", "VP", "Chief", "Skip this job"])
+        self.assertEqual([t for _, t in rows], ["Director", "Executive Director", "VP", "VP Healthcare", "FDE", "Chief", "Skip this job"])
         self.assertEqual(rows[1][0], f"ANSWER {self.q['id']} Executive Director")
         self.assertTrue(all(len(t) <= whatsapp.LIST_ROW_TITLE_MAX for _, t in rows))
         self.assertIsNone(questions.pick_list(self.q_yn))
@@ -81,7 +81,7 @@ class ResumeQuestion(Base):
         self.assertIn(self.q["id"], [q["id"] for q in questions.answered_waiting()])
         soon.assert_called_once_with("applier")
 
-    def test_a_name_that_is_not_one_of_the_four_is_refused(self):
+    def test_a_name_that_is_not_one_of_the_choices_is_refused(self):
         ok, _ = questions.answer(self.q["id"], "Intern")
         self.assertFalse(ok)
         self.assertIsNone(resumes.resume_name("Sr. Manager of RPA"))

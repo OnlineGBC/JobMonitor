@@ -61,7 +61,7 @@ class ResumeMatching(unittest.TestCase):
         self.assertEqual(easy_apply.stem("RajaGopalanChiefAI_DataOfficer.pdf"),
                          easy_apply.stem("RajaGopalanChiefAI_DataOfficer.docx"))
         self.assertNotEqual(easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx"),
-                            easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx"))
+                            easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI.pdf"))
 
     def test_resume_group_detection(self):
         g = {"kind": "radio", "options": [{"aria": "A.docx"}, {"aria": "B.pdf"}]}
@@ -78,14 +78,14 @@ class ResumeChoice(unittest.TestCase):
     def test_a_resume_missing_from_linkedin_and_disk_pauses_instead_of_substituting(self):
         g = self.group("RajaGopalanVPEnterpriseAI_DataScience.docx", "RajaGopalanChiefAI_DataOfficer.docx")
         with self.assertRaisesRegex(easy_apply.ResumeUnavailable, "not on LinkedIn"):
-            easy_apply.choose_resume(None, g, "RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx", None)
+            easy_apply.choose_resume(None, g, "RajaGopalanDir-SystemArchitectEnterpriseAI.pdf", None)
 
     def test_director_uses_the_resume_already_on_linkedin_and_never_uploads(self):
         from agent import resumes
         resumes.set_title_rule("Director of AI", resumes.DIRECTOR)
         self.addCleanup(resumes.clear_choice, "Director of AI")
         self.assertEqual(easy_apply.stem(resumes.resume_name("Director of AI")),
-                         easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx"))
+                         easy_apply.stem("RajaGopalanDir-SystemArchitectEnterpriseAI.pdf"))
         self.assertIsNone(resumes.local_path("Director of AI"))  # nothing on disk to upload
 
     def test_run_form_pauses_when_the_resume_is_unavailable(self):

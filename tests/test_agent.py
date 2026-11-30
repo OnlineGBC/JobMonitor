@@ -687,7 +687,7 @@ class Applier(unittest.TestCase):
         self.assertTrue(resumes.local_path("VP of AI", "Acme").exists())
         self.assertTrue(resumes.local_path("Chief AI Officer", "Acme").exists())
         self.assertIsNone(resumes.local_path("Director of AI", "Acme"))
-        self.assertIn("DataScience", resumes.DIRECTOR)
+        self.assertIn("SystemArchitectEnterpriseAI.", resumes.DIRECTOR)
         self.assertNotIn("SAP", resumes.DIRECTOR)
         # company sites upload a file from resumes/: Director uses the SAP Director resume on disk
         self.assertEqual(resumes.company_site_file(resumes.DIRECTOR).name, resumes.DIRECTOR_COMPANY_SITE)

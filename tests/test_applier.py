@@ -127,7 +127,7 @@ class ApplierTests(unittest.TestCase):
         self.assertEqual(sent["kind"], "paused")
         self.assertIn("RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx", sent["body"])
         self.assertIn("linkedin.com/jobs/view/77", sent["body"])
-        self.assertNotIn("DataScience", sent["body"])  # the LinkedIn-only Director resume cannot be uploaded elsewhere
+        self.assertNotIn("SystemArchitectEnterpriseAI.pdf", sent["body"])  # the LinkedIn-only Director resume cannot be uploaded elsewhere
         self.assertEqual(tracker.rows()[-1]["resume"], "RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx")
 
     def test_failures_retry_then_ask_for_help_without_using_a_number(self):
