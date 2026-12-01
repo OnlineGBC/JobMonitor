@@ -67,3 +67,9 @@ Learned from earlier applications (added automatically; edit or delete freely)
 - How many years of work experience do you have with NVIDIA AI? → 15
 - Hands-on experience serving and operating LLMs with Ollama and/or llama.cpp. → Yes
 - Hands-on experience developing MCP integrations. → Yes
+- How many years of Management experience do you currently have? → 15
+- Wie viele Jahre Erfahrung im Bereich Management haben Sie? → 15
+- Wie viele Jahre Erfahrung haben Sie mit: Jährliche Spenden? → 2
+- Können Sie sich vorstellen, remote zu arbeiten? → Yes
+- We are looking for senior management with several years of work experience. How many years of professional experience do you currently have? → 20
+- How many years of work experience do you have with Technical Recruiting? → 2 years
