@@ -148,6 +148,16 @@ class PickListSending(unittest.TestCase):
         self.assertEqual(calls, [("list", "Which resume?", "Choose resume", [("ANSWER q Director", "Director")])])
 
 
+class QuestionLink(Base):
+    def test_both_kinds_of_question_carry_the_linkedin_link_on_whatsapp(self):
+        row = {"number": 150, "job_id": "999", "company": "Acme", "title": "Head of AI"}
+        link = "https://www.linkedin.com/jobs/view/999/"
+        rq, _ = questions.ask(row, {"question": "Which resume?", "options": list(resumes.CHOICES), "qtype": "resume"}, link)
+        tq, _ = questions.ask(row, {"question": "How many years?", "options": []}, link)
+        for rec in (rq, tq):
+            self.assertIn(link, questions.message(rec, "why")["wa_text"])
+
+
 class CompanySiteQuestion(Base):
     def setUp(self):
         super().setUp()

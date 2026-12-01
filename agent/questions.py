@@ -133,11 +133,11 @@ def message(rec: dict, reason: str, steps: str = "", tail: str = "") -> dict:
              f"HOW TO ANSWER: {how_to_answer(rec)}\nOr use the Questions page in JobMonitor. Your answer is saved as a "
              f"standing answer for exactly this question, then the application is finished.")
     if rec.get("type") == "resume":
-        whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n\nWhich resume should "
+        whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n{rec['link']}\n\nWhich resume should "
                     f"be used for '{title}'{' (a company-site posting: you apply on their site)' if rec.get('site') else ''}? Tap Choose resume and pick one, or use WhatsApp's Reply on this "
                     f"message (for example: use the Director resume). You are asked for every application.")
     else:
-        whatsapp = (f"#{n} needs your answer\n{title} at {company}\n\nQuestion:\n{rec['question']}\n\n"
+        whatsapp = (f"#{n} needs your answer\n{title} at {company}\n{rec['link']}\n\nQuestion:\n{rec['question']}\n\n"
                 + ("Tap an answer below, or use WhatsApp's Reply on this message to type it." if rec.get("options") else
                    "Use WhatsApp's Reply on this message to type your answer, or tap Skip."))
     return {"subject": f"#{n} Needs your answer: {title} at {company}", "body": email, "wa_text": whatsapp,
