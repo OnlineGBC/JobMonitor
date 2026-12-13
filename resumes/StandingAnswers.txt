@@ -73,3 +73,34 @@ Learned from earlier applications (added automatically; edit or delete freely)
 - Können Sie sich vorstellen, remote zu arbeiten? → Yes
 - We are looking for senior management with several years of work experience. How many years of professional experience do you currently have? → 20
 - How many years of work experience do you have with Technical Recruiting? → 2 years
+- Do you have experience in the AI systems stack? → Kernels
+- .Have you had direct responsibility for managing an annual engineering budget of $10 million or more? → Yes
+- How many years of work experience do you have with Microsoft Azure? → 15
+- How many years of work experience do you have with PostgreSQL? → 10
+- How many years of work experience do you have with Amazon Web Services (AWS)? → 10
+- Have you previously founded, co-founded or served as CTO/VP Engineering at an early-stage technology startup? → Yes
+- Are you interested in joining an early-stage AI company in a hands-on engineering leadership capacity, with meaningful equity ownership and the potential to grow into a C level role? → Yes
+- Do you have 10–15 years of experience in Data Warehousing, Data Engineering, and Executive Leadership with 70–80% focus on client-facing Data Pre-Sales and C-suite advisory? → Yes
+- Are you legally authorized to work in Poland? → No
+- Cover letter → Hello,
+
+I am applying for the Head of AI Engineering role at GoOpti. I lead AI and data science at a major software services firm. My work is AI platform architecture and building agent based systems for enterprise clients, and I lead the teams that deliver them.
+
+I have 15 years in technology leadership, with the last 5 years focused on generative AI. The architecture and agents focus in this role is a close match for the work I do now.
+
+Thank you for your consideration.
+
+Thank you, Raja
+- Which best describes your involvement in hands-on technical work over the past 12 months? → I oversee technical teams and strategy but am rarely involved in hands-on technical work.
+- Have you had ownership and led pricing, packaging and commercialization strategies? → Yes
+- How many years have you worked in field services domain? → 15
+- Do you have Bachelor's degree in Computer Science, Engineering, Information Technology? → Yes
+- How did you initially hear about this job? → LinkedIn
+- Are you legally authorized to work in the country where this job is located? → Yes
+- Are you open to an equity-first role until our pre-seed closes? → No
+- Have you raised from VCs or accelerators, or led B2B software sales? → Yes
+- Phone country code → 1
+- How many years of work experience do you have with Machine Tools? → 5
+- Do you have experience with end-user computing platforms such as Citrix, Omnissa Horizon, or Azure Virtual Desktop (AVD)? → Yes
+- How many years of Strategy/Planning experience do you currently have? → 15
+- EDC affirms its steadfast commitment to uphold the highest standards of conduct, ensuring the protection of all individuals from misconduct, and maintains a zero-tolerance policy towards any violation of these rights. Safeguarding refers to the measures and practices put in place to protect individuals, particularly vulnerable groups such as children and at-risk adults, from harm, abuse, neglect, and exploitation. Please answer the following question: Have you ever been found in violation of safeguarding policies (harassment, exploitation or abuse)? → No
