@@ -86,11 +86,10 @@ def process_item(item: dict, ops) -> str:
             queue_tool.set_status(jid, AWAITING)
             auto = resumes.auto_choice(title)          # Director / Executive Director: no need to ask
             if auto:
-                questions.report_company_site(number, title, company, _link(item),
-                                              next(k for k, v in resumes.CHOICES.items() if v == auto))
+                questions.report_company_site(number, title, company, _link(item), auto)
                 return "paused: company site"
             questions.ask_and_report(row, {"question": f"Which resume should be used for the job title '{title}'?",
-                                           "options": list(resumes.CHOICES), "qtype": "resume", "site": True,
+                                           "options": resumes.site_resume_files(), "qtype": "resume", "site": True,
                                            "reason": "company-site application: a resume must be chosen"}, _link(item))
             return "paused: company site, asking which resume"
 

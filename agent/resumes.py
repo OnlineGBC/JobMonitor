@@ -18,18 +18,31 @@ from pathlib import Path
 from .store import locked, read_json, write_json
 
 RESUME_DIR = Path(__file__).resolve().parent.parent / "resumes"
-VP = "RajaGopalanVPEnterpriseAI_DataScience.pdf"
 DIRECTOR = "RajaGopalanDir-SystemArchitectEnterpriseAI.pdf"  # lives on LinkedIn only
 DIRECTOR_COMPANY_SITE = "RajaGopalanDir-SystemArchitectEnterpriseAI_SAP.docx"  # the Director file in resumes/
-CHIEF = "RajaGopalanChiefAI_DataOfficer.pdf"
 EXEC_DIR = "RajaGopalanExecDirEnterpriseAI_DataScience.pdf"  # lives on LinkedIn only
-VP_HEALTHCARE = "RajaGopalanVPEnterpriseAI_DataScience_Healthcare.pdf"  # lives on LinkedIn only
-FDE = "RajaGopalan-FDE-AI-Architect.docx"
 RULES_FILE = "resume_rules.json"            # {normalised job title|company: resume name} chosen by Raja
 
-# The resumes he can pick from, by the names he uses (LinkedIn's list as of 2026-11-30).
-CHOICES = {"Director": DIRECTOR, "Executive Director": EXEC_DIR, "VP": VP, "VP Healthcare": VP_HEALTHCARE,
-           "FDE": FDE, "Chief": CHIEF}
+_RESUME_EXT = re.compile(r"[.](docx?|pdf)$", re.I)
+
+
+def site_resume_files() -> list:
+    """The resume files in resumes/ right now: what can be uploaded on a company's own site."""
+    return sorted(p.name for p in RESUME_DIR.glob("*") if _RESUME_EXT.search(p.name))
+
+
+def pick_labels(names: list, limit: int = 24) -> list:
+    """Short, distinct row titles (at most `limit` characters) for resume file names, for a WhatsApp pick-list."""
+    out = []
+    for n in names:
+        t = re.sub(r"^RajaGopalan[-_ ]*", "", _RESUME_EXT.sub("", n)) or n
+        if len(t) > limit:
+            tail = 12
+            t = t[:limit - tail - 1] + "…" + t[-tail:]
+        while t in out:                            # two names that shorten to the same title
+            t = t[:limit - 2] + "#" + str(len(out) + 1)[-1]
+        out.append(t)
+    return out
 
 
 # A title that also names a more senior or different level is not decided automatically: Raja is asked.
@@ -76,10 +89,7 @@ def clear_choice(title: str, company: str = "") -> None:
 def resume_name(title: str, company: str = ""):
     """The resume for this application: Raja's pick if he made one, else the automatic choice for a Director or
     Executive Director title, else None (the application pauses and asks him)."""
-    picked = read_json(RULES_FILE, {}).get(_key(title, company))
-    if picked in CHOICES.values():             # a pick saved under an older resume name no longer exists: ignore it
-        return picked
-    return auto_choice(title)
+    return read_json(RULES_FILE, {}).get(_key(title, company)) or auto_choice(title)
 
 
 def stem(name: str) -> str:

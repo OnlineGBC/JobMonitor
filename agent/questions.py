@@ -95,12 +95,17 @@ def ask(row: dict, result: dict, link: str):
     return rec, True
 
 
+LIST_RESUME_ROWS = 9            # a WhatsApp list holds 10 rows; one is "Skip this job"
+
+
 def pick_list(rec: dict):
     """For a 'which resume?' question: the rows of a WhatsApp pick-list (the resumes do not fit on three buttons),
     as [(id, title)]. None for any other question."""
     if rec.get("type") != "resume":
         return None
-    return [(f"ANSWER {rec['id']} {o}", o) for o in rec.get("options") or []] + [(f"ANSWER {rec['id']} SKIP", "Skip this job")]
+    opts = (rec.get("options") or [])[:LIST_RESUME_ROWS]
+    return ([(f"ANSWER {rec['id']} {o}", t) for o, t in zip(opts, resumes.pick_labels(opts))]
+            + [(f"ANSWER {rec['id']} SKIP", "Skip this job")])
 
 
 def buttons(rec: dict) -> list:
@@ -135,7 +140,9 @@ def message(rec: dict, reason: str, steps: str = "", tail: str = "") -> dict:
     if rec.get("type") == "resume":
         whatsapp = (f"#{n} needs a resume choice\n{title} at {company}\n{rec['link']}\n\nWhich resume should "
                     f"be used for '{title}'{' (a company-site posting: you apply on their site)' if rec.get('site') else ''}? Tap Choose resume and pick one, or use WhatsApp's Reply on this "
-                    f"message (for example: use the Director resume). You are asked for every application.")
+                    f"message (for example: use the Director resume). You are asked for every application."
+                    + (f"\n\n{'Resumes' if rec.get('site') else 'Resumes on LinkedIn right now'}:\n"
+                       + f"\n".join(f"- {o}" for o in rec.get("options") or []) if rec.get("options") else ""))
     else:
         whatsapp = (f"#{n} needs your answer\n{title} at {company}\n{rec['link']}\n\nQuestion:\n{rec['question']}\n\n"
                 + ("Tap an answer below, or use WhatsApp's Reply on this message to type it." if rec.get("options") else
@@ -171,15 +178,18 @@ def _canonical(rec: dict, value: str):
     if yes_no(opts) and lowered in ("yes", "y", "true", "no", "n", "false"):
         want = "yes" if lowered in ("yes", "y", "true") else "no"
         return next(o for o in opts if o.strip().lower() == want)
-    return next((o for o in opts if o.strip().lower() == lowered), None)
+    found = next((o for o in opts if o.strip().lower() == lowered), None)
+    if found is None and rec.get("type") == "resume":      # a resume name with a different extension is the same resume
+        found = next((o for o in opts if resumes.stem(o) == resumes.stem(v)), None)
+    return found
 
 
 def report_company_site(number: int, title: str, company: str, link: str, choice: str) -> None:
     """Record the chosen resume on the tracker row and send Raja the apply link with the file to upload."""
-    file = resumes.company_site_file(resumes.CHOICES[choice])
-    tracker.set_resume(number, file.name if file else resumes.CHOICES[choice])
+    file = resumes.company_site_file(choice)
+    tracker.set_resume(number, file.name if file else choice)
     upload = (f"Resume to upload (from the resumes folder): {file.name}" if file else
-              f"The {choice} resume is not in the resumes folder, so the agent has no file to name; upload it yourself.")
+              f"The resume '{choice}' is not in the resumes folder, so the agent has no file to name; upload it yourself.")
     reporter.enqueue("paused", f"#{number} Company-site application: {title} at {company}",
                      f"This posting applies on the company's own site, which the agent cannot fill yet.\n"
                      f"Apply here: {link}\n{upload}", needs_action=True)
@@ -207,7 +217,7 @@ def answer(qid: str, value: str):
         return True, (f"Using the {canonical} resume for {rec['title']} at {rec['company']}. The application details "
                       f"are on their way to you.")
     if rec.get("type") == "resume":            # a resume choice: remembered for this exact job title, not a standing answer
-        resumes.set_title_rule(rec["title"], resumes.CHOICES[canonical], rec["company"])
+        resumes.set_title_rule(rec["title"], canonical, rec["company"])
         _update(rec["id"], status="ANSWERED", answer=canonical, answered=_now())
         try:
             from . import scheduler

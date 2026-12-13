@@ -679,21 +679,19 @@ class Applier(unittest.TestCase):
 
     def test_resume_files(self):
         from agent import resumes
-        # VP and Chief resumes exist on disk (any extension); the Director resume lives on LinkedIn only
-        resumes.set_title_rule("VP of AI", resumes.VP, "Acme")
-        resumes.set_title_rule("Chief AI Officer", resumes.CHIEF, "Acme")
+        # a resume that is in resumes/ has a local file (any extension); the Director resume lives on LinkedIn only
+        on_disk = resumes.site_resume_files()[0]
+        resumes.set_title_rule("VP of AI", on_disk, "Acme")
         resumes.set_title_rule("Director of AI", resumes.DIRECTOR, "Acme")
-        self.addCleanup(lambda: [resumes.clear_choice(t, "Acme") for t in ("VP of AI", "Chief AI Officer", "Director of AI")])
-        self.assertTrue(resumes.local_path("VP of AI", "Acme").exists())
-        self.assertTrue(resumes.local_path("Chief AI Officer", "Acme").exists())
+        self.addCleanup(lambda: [resumes.clear_choice(t, "Acme") for t in ("VP of AI", "Director of AI")])
+        self.assertEqual(resumes.local_path("VP of AI", "Acme").name, on_disk)
         self.assertIsNone(resumes.local_path("Director of AI", "Acme"))
         self.assertIn("SystemArchitectEnterpriseAI.", resumes.DIRECTOR)
         self.assertNotIn("SAP", resumes.DIRECTOR)
         # company sites upload a file from resumes/: Director uses the SAP Director resume on disk
         self.assertEqual(resumes.company_site_file(resumes.DIRECTOR).name, resumes.DIRECTOR_COMPANY_SITE)
         self.assertTrue(resumes.company_site_file(resumes.DIRECTOR).exists())
-        self.assertEqual(resumes.company_site_file(resumes.VP), resumes.local_path("VP of AI", "Acme"))
-        self.assertEqual(resumes.company_site_file(resumes.CHIEF), resumes.local_path("Chief AI Officer", "Acme"))
+        self.assertEqual(resumes.company_site_file(on_disk), resumes.local_path("VP of AI", "Acme"))
         self.assertIsNone(resumes.company_site_file(resumes.EXEC_DIR))   # lives on LinkedIn only
 
     def test_hard_blockers(self):

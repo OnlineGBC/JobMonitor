@@ -199,10 +199,6 @@ def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
     """
     steps, learned = progress["steps"], []
     resume = resumes.resume_name(title, company or "")
-    if resume is None:
-        return _paused(f"a resume must be chosen for '{title}'",
-                       f"Which resume should be used for the job title '{title}'?",
-                       options=list(resumes.CHOICES), qtype="resume")
     resume_file = resumes.local_path(title, company or "")  # may be None: the resume can live on LinkedIn only
     bank = answers.load_bank()
     for n in range(1, MAX_STEPS + 1):
@@ -213,6 +209,11 @@ def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
         notes = []
         for f in step["fields"]:
             if f.get("resume"):
+                names = [o["aria"] for o in f["options"]]       # the resumes on LinkedIn at this moment
+                if resume is None or (stem(resume) not in {stem(n) for n in names} and resume_file is None):
+                    return _paused(f"a resume must be chosen for '{title}'",
+                                   f"Which resume should be used for the job title '{title}'?",
+                                   steps, learned, options=names, qtype="resume")
                 try:
                     notes.append(f"resume: {choose_resume(page, f, resume, resume_file)}")
                 except ResumeUnavailable as e:

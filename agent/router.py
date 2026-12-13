@@ -111,7 +111,8 @@ Rules:
   ("finish it", "go ahead", "submit it"), use its number from the waiting list. "submit": true ONLY if he says to
   submit; otherwise false (the agent then fills the draft in and stops at the review page unless automatic
   submission is on). A "which resume?" question is NOT this: answer it with an "answer" action (the options are the
-  resume names, e.g. "use the director resume" -> value "Director", "exec director" -> "Executive Director").
+  resume file names listed in the question; "value" must be exactly one of them, e.g. "use the director resume" ->
+  the option whose name has "Dir-SystemArchitect" in it).
 - WHAT THE AGENT CAN DO FROM THIS CHAT (the complete list; the action types above): apply to or skip an offered role;
   answer an application question, including which resume to use; skip an application; approve a draft message as
   shown or with his own wording, or reject it; try a failed invite again; queue a posting the applier gave up on

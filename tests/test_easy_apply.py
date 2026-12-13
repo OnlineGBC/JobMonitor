@@ -100,8 +100,8 @@ class ResumeChoice(unittest.TestCase):
             result = easy_apply.run_form(None, "Director of AI")  # Director resume is not on this account
         finally:
             easy_apply.read_step = original
-        self.assertEqual(result["status"], "paused")
-        self.assertIn("not on LinkedIn", result["reason"])
+        self.assertEqual((result["status"], result["qtype"]), ("paused", "resume"))   # asks, from what LinkedIn lists
+        self.assertEqual(result["options"], ["RajaGopalanVPEnterpriseAI_DataScience.docx"])
 
 
 class Learning(unittest.TestCase):

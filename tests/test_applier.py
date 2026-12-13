@@ -4,7 +4,7 @@ import unittest
 
 os.environ.setdefault("AGENT_DATA_DIR", tempfile.mkdtemp())
 
-from agent import applier, discovery, next_number, queue_tool, tracker  # noqa: E402
+from agent import applier, discovery, next_number, queue_tool, resumes, tracker  # noqa: E402
 from agent.store import read_json, write_json  # noqa: E402
 
 LINK = "https://www.linkedin.com/jobs/view/42/"
@@ -122,12 +122,14 @@ class ApplierTests(unittest.TestCase):
         applier.process_item(item, FakeOps(detail={"apply_type": "Apply"}))
         q = questions.open_questions()[0]
         self.assertTrue(q["site"])
-        self.assertTrue(questions.answer(q["id"], "VP")[0])
+        self.assertEqual(q["options"], resumes.site_resume_files())       # the files in resumes/ right now
+        chosen = q["options"][0]
+        self.assertTrue(questions.answer(q["id"], chosen)[0])
         sent = self.outbox()[-1]
         self.assertEqual(sent["kind"], "paused")
-        self.assertIn("RajaGopalanVPEnterpriseAI_DataScience.pdf", sent["body"])
+        self.assertIn(chosen, sent["body"])
         self.assertIn("linkedin.com/jobs/view/77", sent["body"])
-        self.assertEqual(tracker.rows()[-1]["resume"], "RajaGopalanVPEnterpriseAI_DataScience.pdf")
+        self.assertEqual(tracker.rows()[-1]["resume"], chosen)
 
     def test_a_director_company_site_posting_is_reported_without_asking(self):
         from agent import questions

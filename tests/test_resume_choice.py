@@ -11,14 +11,25 @@ from tests.test_router import Base, client  # noqa: E402
 from tests.test_reply_to import Session  # noqa: E402
 
 
+ON_LINKEDIN = ["RajaGopalanChiefAI_DataOfficer.pdf", "RajaGopalanDir-SystemArchitectEnterpriseAI.pdf",
+               "RajaGopalanVPEnterpriseAI_DataScience.pdf", "RajaGopalanVPEnterpriseAI_DataScience_Healthcare.pdf",
+               "RajaGopalanExecDirEnterpriseAI_DataScience.pdf", "RajaGopalan-FDE-AI-Architect.pdf",
+               "RajaGopalanCTO.pdf"]
+
+
+def form(title, company=None, names=ON_LINKEDIN):
+    """Run the form against a first page whose resume list is `names`, as LinkedIn shows it at that moment."""
+    group = {"kind": "radio", "resume": True, "label": "Resume",
+             "options": [{"id": f"r{i}", "aria": n, "en": n, "checked": False} for i, n in enumerate(names)]}
+    step = {"page": [2, 5], "errors": [], "buttons_info": [], "fields": [group], "text": ""}
+    with mock.patch.object(easy_apply, "read_step", return_value=step):
+        return easy_apply._run_form(None, title, False, None, company, {"steps": [], "stage": ""})
+
+
 class ResumeRules(unittest.TestCase):
     def setUp(self):
         write_json(resumes.RULES_FILE, {})
         self.addCleanup(lambda: write_json(resumes.RULES_FILE, {}))
-
-    def test_the_linkedin_resumes_are_offered(self):
-        self.assertEqual(list(resumes.CHOICES), ["Director", "Executive Director", "VP", "VP Healthcare", "FDE", "Chief"])
-        self.assertIn("ExecDir", resumes.EXEC_DIR)
 
     def test_director_and_executive_director_titles_choose_automatically(self):
         self.assertEqual(resumes.resume_name("Director of AI", "Acme"), resumes.DIRECTOR)
@@ -27,32 +38,38 @@ class ResumeRules(unittest.TestCase):
         for t in ("VP / Director of AI", "Head of AI", "Chief AI Officer", "Sr. Manager of RPA"):
             self.assertIsNone(resumes.resume_name(t, "Acme"), t)       # anything else is asked
 
-    def test_the_form_does_not_ask_for_a_director_title(self):
-        with mock.patch.object(easy_apply, "read_step", side_effect=RuntimeError("reached the form")):
-            with self.assertRaisesRegex(RuntimeError, "reached the form"):     # it went on to read the form, no question
-                easy_apply._run_form(None, "Director of AI", False, None, "Acme", {"steps": [], "stage": ""})
+    def test_the_form_offers_the_resumes_that_are_on_linkedin_right_now(self):
+        r = form("Sr. Manager of RPA", "Acme")
+        self.assertEqual((r["status"], r["qtype"]), ("paused", "resume"))
+        self.assertEqual(r["options"], ON_LINKEDIN)
+        self.assertIn("Sr. Manager of RPA", r["question"])
+        r = form("Sr. Manager of RPA", "Acme", ON_LINKEDIN[:2])          # one removed on LinkedIn: gone from the list
+        self.assertEqual(r["options"], ON_LINKEDIN[:2])
 
-    def test_easy_apply_asks_for_every_other_title(self):
-        for t in ("VP of AI", "VP / Director of AI", "Chief AI Officer"):
-            self.assertIsNone(resumes.resume_name(t))
-            r = easy_apply._run_form(None, t, False, None, None, {"steps": [], "stage": ""})
-            self.assertEqual(r["qtype"], "resume")
+    def test_a_director_title_whose_resume_is_on_linkedin_is_not_asked(self):
+        with mock.patch.object(easy_apply, "choose_resume", side_effect=RuntimeError("chose it")):
+            with self.assertRaisesRegex(RuntimeError, "chose it"):
+                form("Director of AI", "Acme")
+
+    def test_a_director_title_asks_when_its_resume_has_left_linkedin(self):
+        r = form("Director of AI", "Acme", [n for n in ON_LINKEDIN if "Dir-System" not in n])
+        self.assertEqual(r["qtype"], "resume")
+        self.assertNotIn(resumes.DIRECTOR, r["options"])
 
     def test_a_pick_is_used_once_then_cleared(self):
-        resumes.set_title_rule("VP of AI", resumes.CHIEF)
-        self.assertEqual(resumes.resume_name("VP of AI"), resumes.CHIEF)
+        resumes.set_title_rule("VP of AI", ON_LINKEDIN[0])
+        self.assertEqual(resumes.resume_name("VP of AI"), ON_LINKEDIN[0])
         resumes.clear_choice("VP of AI")
         self.assertIsNone(resumes.resume_name("VP of AI"))
 
-    def test_a_pick_saved_under_an_old_resume_name_is_ignored(self):
-        resumes.set_title_rule("Director of AI", "RajaGopalanDir-SystemArchitectEnterpriseAI_DataScience.docx", "Acme")
-        self.assertEqual(resumes.resume_name("Director of AI", "Acme"), resumes.DIRECTOR)
+    def test_a_pick_for_a_resume_no_longer_on_linkedin_asks_again(self):
         resumes.set_title_rule("Head of AI", "RajaGopalanOld.docx", "Acme")
-        self.assertIsNone(resumes.resume_name("Head of AI", "Acme"))     # no automatic choice: it asks again
+        r = form("Head of AI", "Acme")
+        self.assertEqual(r["options"], ON_LINKEDIN)
 
     def test_a_pick_belongs_to_one_company(self):
-        resumes.set_title_rule("VP of AI", resumes.CHIEF, "Acme")
-        self.assertEqual(resumes.resume_name("VP of AI", "Acme"), resumes.CHIEF)
+        resumes.set_title_rule("VP of AI", ON_LINKEDIN[0], "Acme")
+        self.assertEqual(resumes.resume_name("VP of AI", "Acme"), ON_LINKEDIN[0])
         self.assertEqual(resumes.resume_name("VP of AI", "acme, inc"), None)
         self.assertIsNone(resumes.resume_name("VP of AI", "Globex"))
         resumes.clear_choice("VP of AI", "Acme")
@@ -60,17 +77,15 @@ class ResumeRules(unittest.TestCase):
 
     def test_a_pick_applies_to_that_exact_title_only(self):
         self.assertIsNone(resumes.resume_name("Sr. Manager of RPA"))
-        resumes.set_title_rule("Sr. Manager of RPA", resumes.DIRECTOR)
-        self.assertEqual(resumes.resume_name("Sr. Manager of RPA"), resumes.DIRECTOR)
-        self.assertEqual(resumes.resume_name("sr manager of rpa!"), resumes.DIRECTOR)   # same title, different spelling
+        resumes.set_title_rule("Sr. Manager of RPA", ON_LINKEDIN[2])
+        self.assertEqual(resumes.resume_name("sr manager of rpa!"), ON_LINKEDIN[2])   # same title, different spelling
         self.assertIsNone(resumes.resume_name("Sr. Manager of AI"))
 
-    def test_the_form_asks_which_resume_when_there_is_no_rule(self):
-        r = easy_apply._run_form(None, "Sr. Manager of RPA", False, None, None, {"steps": [], "stage": ""})
-        self.assertEqual(r["status"], "paused")
-        self.assertEqual(r["qtype"], "resume")
-        self.assertEqual(r["options"], list(resumes.CHOICES))
-        self.assertIn("Sr. Manager of RPA", r["question"])
+    def test_row_titles_are_short_and_distinct(self):
+        labels = resumes.pick_labels(ON_LINKEDIN)
+        self.assertTrue(all(len(t) <= whatsapp.LIST_ROW_TITLE_MAX for t in labels), labels)
+        self.assertEqual(len(set(labels)), len(labels), labels)
+        self.assertEqual(labels[-1], "CTO")
 
 
 class ResumeQuestion(Base):
@@ -79,35 +94,50 @@ class ResumeQuestion(Base):
         write_json(resumes.RULES_FILE, {})
         self.addCleanup(lambda: write_json(resumes.RULES_FILE, {}))
         row = {"number": 102, "job_id": "4494375735", "company": "Insight Global", "title": "Sr. Manager of RPA"}
-        r = easy_apply._run_form(None, row["title"], False, None, None, {"steps": [], "stage": ""})
+        r = form(row["title"], row["company"])
         self.q, _ = questions.ask(row, r, "link")
 
-    def test_it_is_a_resume_question_with_a_pick_list(self):
+    def test_it_is_a_resume_question_with_a_pick_list_of_the_live_resumes(self):
         self.assertEqual(self.q["type"], "resume")
         rows = questions.pick_list(self.q)
-        self.assertEqual([t for _, t in rows], ["Director", "Executive Director", "VP", "VP Healthcare", "FDE", "Chief", "Skip this job"])
-        self.assertEqual(rows[1][0], f"ANSWER {self.q['id']} Executive Director")
+        self.assertEqual(len(rows), len(ON_LINKEDIN) + 1)
+        self.assertEqual(rows[0][0], f"ANSWER {self.q['id']} {ON_LINKEDIN[0]}")
+        self.assertEqual(rows[-1][1], "Skip this job")
         self.assertTrue(all(len(t) <= whatsapp.LIST_ROW_TITLE_MAX for _, t in rows))
         self.assertIsNone(questions.pick_list(self.q_yn))
 
-    def test_choosing_remembers_the_resume_for_that_title_and_queues_the_application(self):
+    def test_the_message_lists_the_full_names(self):
+        text = questions.message(self.q, "why")["wa_text"]
+        for n in ON_LINKEDIN:
+            self.assertIn(n, text)
+
+    def test_a_long_list_is_cut_to_what_a_whatsapp_list_holds(self):
+        rec = dict(self.q, options=[f"R{i}.pdf" for i in range(15)])
+        self.assertEqual(len(questions.pick_list(rec)), 10)
+
+    def test_choosing_remembers_the_resume_for_that_job_and_queues_the_application(self):
         with mock.patch("agent.scheduler.run_soon", return_value=True) as soon:
-            ok, msg = questions.answer(self.q["id"], "Executive Director")
+            ok, msg = questions.answer(self.q["id"], "RajaGopalanCTO.pdf")
         self.assertTrue(ok)
-        self.assertEqual(resumes.resume_name("Sr. Manager of RPA", "Insight Global"), resumes.EXEC_DIR)
+        self.assertEqual(resumes.resume_name("Sr. Manager of RPA", "Insight Global"), "RajaGopalanCTO.pdf")
         self.assertEqual(questions.get(self.q["id"])["status"], "ANSWERED")
         self.assertIn(self.q["id"], [q["id"] for q in questions.answered_waiting()])
         soon.assert_called_once_with("applier")
 
-    def test_a_name_that_is_not_one_of_the_choices_is_refused(self):
+    def test_the_extension_does_not_matter(self):
+        self.assertTrue(questions.answer(self.q["id"], "RajaGopalanCTO.docx")[0])
+        self.assertEqual(resumes.resume_name("Sr. Manager of RPA", "Insight Global"), "RajaGopalanCTO.pdf")
+
+    def test_a_name_that_is_not_on_the_list_is_refused(self):
         ok, _ = questions.answer(self.q["id"], "Intern")
         self.assertFalse(ok)
-        self.assertIsNone(resumes.resume_name("Sr. Manager of RPA"))
+        self.assertIsNone(resumes.resume_name("Sr. Manager of RPA", "Insight Global"))
 
     def test_the_model_maps_use_director_resume_to_the_option(self):
-        c = client(actions=[{"type": "answer", "id": self.q["id"], "value": "director"}], comment=False, ask=None)
+        want = "RajaGopalanDir-SystemArchitectEnterpriseAI.pdf"
+        c = client(actions=[{"type": "answer", "id": self.q["id"], "value": want}], comment=False, ask=None)
         out = router.route("Use director resume", client=c, about=f"question {self.q['id']}")
-        self.assertEqual(out["commands"], [f"ANSWER {self.q['id']} Director"])
+        self.assertEqual(out["commands"], [f"ANSWER {self.q['id']} {want}"])
 
 
 class PickListSending(unittest.TestCase):
@@ -152,7 +182,7 @@ class QuestionLink(Base):
     def test_both_kinds_of_question_carry_the_linkedin_link_on_whatsapp(self):
         row = {"number": 150, "job_id": "999", "company": "Acme", "title": "Head of AI"}
         link = "https://www.linkedin.com/jobs/view/999/"
-        rq, _ = questions.ask(row, {"question": "Which resume?", "options": list(resumes.CHOICES), "qtype": "resume"}, link)
+        rq, _ = questions.ask(row, {"question": "Which resume?", "options": ON_LINKEDIN, "qtype": "resume"}, link)
         tq, _ = questions.ask(row, {"question": "How many years?", "options": []}, link)
         for rec in (rq, tq):
             self.assertIn(link, questions.message(rec, "why")["wa_text"])
@@ -163,19 +193,20 @@ class CompanySiteQuestion(Base):
         super().setUp()
         write_json(reporter.OUTBOX, [])
         row = tracker.book(103, "Globex", "VP of AI", "555", "AWAITING RAJA", url="u", resume="", note="x")
-        r = {"question": "Which resume?", "options": list(resumes.CHOICES), "qtype": "resume", "site": True}
+        r = {"question": "Which resume?", "options": resumes.site_resume_files(), "qtype": "resume", "site": True}
         self.q, _ = questions.ask(row, r, "https://linkedin.com/jobs/view/555/")
 
     def test_answering_names_the_file_and_sends_the_report_without_queueing_the_applier(self):
         with mock.patch("agent.scheduler.run_soon", return_value=True) as soon:
-            ok, _ = questions.answer(self.q["id"], "VP")
+            ok, _ = questions.answer(self.q["id"], resumes.site_resume_files()[0])
         self.assertTrue(ok)
         soon.assert_not_called()
         self.assertTrue(questions.get(self.q["id"])["done"])
-        self.assertEqual(resumes.company_site_file(resumes.VP).name, tracker.rows()[-1]["resume"])
+        self.assertEqual(resumes.site_resume_files()[0], tracker.rows()[-1]["resume"])
         sent = [e for e in reporter.read_json(reporter.OUTBOX, []) if "Company-site" in e["subject"]]
         self.assertEqual(len(sent), 1)
-        self.assertIn(resumes.company_site_file(resumes.VP).name, sent[0]["body"])
+        self.assertIn(resumes.site_resume_files()[0], sent[0]["body"])
+        self.assertIn("linkedin.com/jobs/view/555", sent[0]["body"])
 
 
 class FinishFromChat(Base):

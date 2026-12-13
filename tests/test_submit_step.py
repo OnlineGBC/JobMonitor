@@ -129,7 +129,7 @@ class RunFormSubmitGate(unittest.TestCase):
                 "buttons_info": [{"text": "Submit application", "en": "Submit application", "role": "submit"}],
                 "text": "Review your application"}
         calls = []
-        resumes.set_title_rule("VP of AI", resumes.VP, kwargs.get("company") or "")   # the form asks for a pick first
+        resumes.set_title_rule("VP of AI", "RajaGopalanVPEnterpriseAI_DataScience.pdf", kwargs.get("company") or "")   # the form asks for a pick first
         real_read, real_submit = easy_apply.read_step, easy_apply.submit_application
         easy_apply.read_step = lambda page: step
         easy_apply.submit_application = lambda page, company, label: calls.append((company, label)) or \
@@ -152,7 +152,7 @@ class RunFormSubmitGate(unittest.TestCase):
     def test_allow_submit_without_a_company_is_refused_not_submitted(self):
         real = easy_apply.submit_application      # use the REAL guard, which refuses an empty company
         easy_apply.submit_application = real
-        resumes.set_title_rule("VP of AI", resumes.VP)
+        resumes.set_title_rule("VP of AI", "RajaGopalanVPEnterpriseAI_DataScience.pdf")
         step = {"page": [4, 4], "errors": [], "fields": [], "text": "x",
                 "buttons_info": [{"text": "Submit application", "en": "Submit application", "role": "submit"}]}
         real_read = easy_apply.read_step
