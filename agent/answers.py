@@ -26,6 +26,7 @@ SALARY_Q = re.compile(r"salary|compensation|pay (expectation|range)|expected pay
 YEARS_Q = re.compile(r"years?\b.{0,40}(experience|of)|how many years", re.I)
 REFERENCES_Q = re.compile(r"reference", re.I)
 CONTACT_REFS_Q = re.compile(r"(may|can|could|permission).{0,30}contact|contact.{0,30}reference", re.I)
+COVER_LETTER_Q = re.compile(r"cover\s*letter|letter of (motivation|interest)|motivation(al)? letter|anschreiben", re.I)
 
 
 def load_bank() -> str:
@@ -42,6 +43,8 @@ def learn(label: str, value: str, path: Path = None) -> bool:
     recorded there. The explicit rules and the answers above that section always take priority.
     """
     path = path or ANSWER_BANK
+    if COVER_LETTER_Q.search(label):   # a cover letter belongs to one job; it is never a standing answer
+        return False
     key = re.sub(r"\W+", " ", label.lower()).strip()
     with open(path, encoding="utf-8", newline="") as f:  # newline="": keep the file's own line endings
         text = f.read()
@@ -95,7 +98,7 @@ def exact_answer(label: str, bank: str):
     to one question can not leak onto a similar-looking one.
     """
     want = _q_key(label)
-    if not want:
+    if not want or COVER_LETTER_Q.search(label):   # never reuse a saved cover letter on another job
         return None
     for line in bank.splitlines():
         m = re.match(r"^\s*-\s*(.+?)\s*→\s*(.+?)\s*$", line)
@@ -164,6 +167,55 @@ OPTIONS: {options}
 Reply with JSON only: {{"action": "answer" or "pause", "value": "<answer or null>", "reason": "<one sentence>"}}"""
 
 
+LETTER_PROMPT = """Write a cover letter for Raja Gopalan applying to the job below.
+
+FACTS ABOUT RAJA (the only facts you may use):
+{bank}
+
+THE JOB
+Company: {company}
+Title: {title}
+Posting:
+{description}
+
+RULES
+- Use only facts from the list above. Never invent employers, projects, results, numbers, degrees or skills.
+- Name the company and the exact job title. Pick the 2 or 3 things the posting asks for most and connect each to a
+  fact from the list. Skip a requirement rather than stretch a fact to cover it.
+- Plain, direct English. No filler openers, no flattery about the company, no phrases like "I am excited",
+  "passionate", "thrilled", "leverage", "synergy", "dynamic" or "proven track record".
+- 150 to 220 words, 3 short paragraphs, then a one-line close asking for a conversation.
+- Start with "Hello," and end with "Regards," on its own line, then "Raja Gopalan" on the next.
+- Reply with the letter text only, nothing before or after it."""
+
+
+def _cover_letter(question: dict, bank: str, client, model) -> dict:
+    """A cover letter written for THIS posting. Pauses if there is no posting text or the letter fails a check."""
+    posting = question.get("posting") or {}
+    company, title = (posting.get("company") or "").strip(), (posting.get("title") or "").strip()
+    description = (posting.get("description") or "").strip()
+    if not (company and title and len(description) >= 200):
+        return _pause("a cover letter is required but the posting text was not available to write it from")
+    try:
+        if client is None:
+            import anthropic
+            client = anthropic.Anthropic()
+        resp = client.messages.create(
+            model=model or config.FORM_ANSWER_MODEL, max_tokens=2000,
+            messages=[{"role": "user", "content": LETTER_PROMPT.format(
+                bank=bank, company=company, title=title, description=description[:6000])}])
+        letter = llm.text_of(resp).strip()
+    except Exception as e:
+        return _pause(f"could not write the cover letter: {e}")
+    if not letter.startswith("Hello,") or not letter.endswith("Raja Gopalan"):
+        return _pause("the written cover letter was not in the required form")
+    if not set(re.findall(r"[^\W\d_]+", company.lower())) <= set(re.findall(r"[^\W\d_]+", letter.lower())):
+        return _pause(f"the written cover letter does not name {company}")
+    if BANNED_SCHOOLS.search(letter):
+        return _pause("the cover letter would list a school that must not appear")
+    return {"action": "answer", "value": letter, "reason": f"cover letter written for {title} at {company}"}
+
+
 def decide_answer(question: dict, bank: str = None, client=None, model: str = None) -> dict:
     label = (question.get("label") or "").strip()
     qtype = question.get("type", "text")
@@ -181,6 +233,10 @@ def decide_answer(question: dict, bank: str = None, client=None, model: str = No
     # Optional questions stay blank
     if not required:
         return {"action": "blank", "value": None, "reason": "optional"}
+
+    # A cover letter is written fresh for each posting
+    if COVER_LETTER_Q.search(label):
+        return _cover_letter(question, bank if bank is not None else load_bank(), client, model)
 
     # An answer Raja gave to THIS EXACT question (a "question -> answer" line in the standing answers) is used
     # as given, with no model involved. It still has to pass the same safety rules as any other answer.

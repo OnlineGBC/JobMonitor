@@ -180,12 +180,14 @@ class LinkedInOps:
 
     def __init__(self, page):
         self.page = page
+        self.description = ""            # the posting text last read, for a cover letter
 
     def detail(self, url):
         from . import discovery
         d = discovery.read_detail(self.page, url)
         if "/login" in self.page.url or "authwall" in self.page.url:
             raise LoginNeeded()
+        self.description = d.get("description") or ""
         return d
 
     def open_form(self, url):
@@ -194,7 +196,8 @@ class LinkedInOps:
 
     def fill(self, title, company=None, submit=False):
         from . import easy_apply
-        return easy_apply.run_form(self.page, title, allow_submit=submit, company=company)
+        return easy_apply.run_form(self.page, title, allow_submit=submit, company=company,
+                                   description=self.description)
 
     def snapshot(self, name):
         from . import easy_apply

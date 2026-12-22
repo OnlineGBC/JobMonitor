@@ -175,12 +175,15 @@ class FormStopped(RuntimeError):
     """The form stopped responding or closed by itself. The message says which page and step it had reached."""
 
 
-def run_form(page, title: str, allow_submit: bool = False, decide=answers.decide_answer, company: str = None) -> dict:
-    """Fill the open Easy Apply form; if it breaks, say where (see _run_form for the result)."""
+def run_form(page, title: str, allow_submit: bool = False, decide=answers.decide_answer, company: str = None,
+             description: str = "") -> dict:
+    """Fill the open Easy Apply form; if it breaks, say where (see _run_form for the result).
+
+    `description` is the posting's text; a cover-letter question is written from it."""
     progress = {"stage": "before the first page was read", "steps": []}
     chosen = resumes.resume_name(title, company or "")
     try:
-        result = _run_form(page, title, allow_submit, decide, company, progress)
+        result = _run_form(page, title, allow_submit, decide, company, progress, description)
         if result.get("status") in ("ready", "submitted", "skipped"):
             result["resume"] = chosen or ""
             resumes.clear_choice(title, company or "")        # this application is done with the pick; the next one asks again
@@ -191,7 +194,7 @@ def run_form(page, title: str, allow_submit: bool = False, decide=answers.decide
                           f"Done before that: {done}. Technical detail: {str(e).splitlines()[0][:160]}") from e
 
 
-def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
+def _run_form(page, title, allow_submit, decide, company, progress, description="") -> dict:
     """Fill the open Easy Apply form. Returns {'status': 'ready'|'submitted'|'paused'|'skipped', ...}.
 
     With allow_submit=False (the default, and what the applier uses) it stops at the review page. With
@@ -228,7 +231,8 @@ def _run_form(page, title, allow_submit, decide, company, progress) -> dict:
                 continue
             q = {"label": f["label"], "type": f["kind"], "required": f.get("required", False),
                  "options": ([o["en"] for o in f["options"]] if f["kind"] in ("radio", "checkbox")
-                             else f.get("options", [])[1:] if f["kind"] == "select" else [])}
+                             else f.get("options", [])[1:] if f["kind"] == "select" else []),
+                 "posting": {"title": title, "company": company or "", "description": description or ""}}
             d = decide(q, bank=bank)
             if d["action"] == "skip_application":
                 return {"status": "skipped", "reason": d["reason"], "question": f["label"],

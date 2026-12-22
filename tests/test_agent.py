@@ -706,6 +706,24 @@ class Applier(unittest.TestCase):
         r = answers.decide_answer({"label": "Pronouns", "type": "text", "required": False}, bank="x", client=boom)
         self.assertEqual(r["action"], "blank")
 
+    def test_cover_letter_is_written_for_each_posting(self):
+        from agent import answers
+        posting = {"title": "Head of AI", "company": "Acme Corp", "description": "We need agent systems. " * 20}
+        letter = "Hello,\n\nI am applying for Head of AI at Acme Corp.\n\nRegards,\nRaja Gopalan"
+        saved = "- Cover letter → Hello, old letter for Other Co\n"
+        q = {"label": "Cover letter", "type": "textarea", "required": True, "posting": posting}
+        r = answers.decide_answer(q, bank=saved, client=self.fake(letter))
+        self.assertEqual((r["action"], r["value"]), ("answer", letter))      # written fresh, saved letter not reused
+        self.assertIsNone(answers.exact_answer("Cover letter", saved))
+        # no posting text -> pause, never the old letter
+        self.assertEqual(answers.decide_answer({**q, "posting": {}}, bank=saved, client=self.fake(letter))["action"], "pause")
+        # a letter that does not name the company, or breaks the form, is refused
+        self.assertEqual(answers.decide_answer(q, bank=saved, client=self.fake(
+            "Hello,\n\nI want this job.\n\nRegards,\nRaja Gopalan"))["action"], "pause")
+        self.assertEqual(answers.decide_answer(q, bank=saved, client=self.fake("Acme Corp letter"))["action"], "pause")
+        # optional stays blank
+        self.assertEqual(answers.decide_answer({**q, "required": False}, bank=saved, client=self.fake(letter))["action"], "blank")
+
     def test_salary_rules(self):
         a = self.ans("Desired salary", options=["$150,000 - $199,999", "$200,000 - $250,000", "$250,000+"])
         self.assertEqual(a["value"], "$200,000 - $250,000")

@@ -67,11 +67,13 @@ def process_row(row: dict, ops, submit: bool) -> str:
 class LinkedInOps:
     def __init__(self, page):
         self.page = page
+        self.description = ""            # the posting text last read, for a cover letter
 
     def detail(self, url):
         d = discovery.read_detail(self.page, url)
         if "/login" in self.page.url or "authwall" in self.page.url:
             raise RuntimeError("LinkedIn session expired; run: python manual_login.py agent")
+        self.description = d.get("description") or ""
         return d
 
     def open(self, url):
@@ -80,7 +82,8 @@ class LinkedInOps:
 
     def fill(self, title, company, submit):
         from . import easy_apply
-        return easy_apply.run_form(self.page, title, allow_submit=submit, company=company)
+        return easy_apply.run_form(self.page, title, allow_submit=submit, company=company,
+                                   description=self.description)
 
     def close(self, save):
         from . import easy_apply
