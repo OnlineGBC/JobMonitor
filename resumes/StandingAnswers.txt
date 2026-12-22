@@ -107,7 +107,6 @@ Thank you, Raja
 - Are you a U.S. citizen and eligible to obtain a U.S. government security clearance? → Yes
 - Do you hold a Master's degree or PhD in a relevant technical discipline from a top-tier university? → Yes
 - Do you have senior technology leadership experience at a world-leading technology company (such as Palantir, Anduril, Scale AI, OpenAI or Google) and/or a U.S. intelligence or national security agency → Yes
-- 3. Do you have substantial hands-on engineering or AI research experience at one or more of the following companies: OpenAI, Anthropic, Google DeepMind, Google, Meta, Microsoft, NVIDIA, Databricks, P → No
 - Have you built and shipped consumer products that real users chose to use? → Yes
 - Have you led engineering at a venture-backed startup while staying hands-on in the code and architecture → Yes
 - Are you currently working in a cybersecurity vendor/have significant cybersecurity vendor experience? → Yes
