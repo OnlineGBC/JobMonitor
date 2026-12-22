@@ -84,13 +84,14 @@ Learned from earlier applications (added automatically; edit or delete freely)
 - Are you legally authorized to work in Poland? → No
 - Cover letter → Hello,
 
-I am applying for the Head of AI Engineering role at GoOpti. I lead AI and data science at a major software services firm. My work is AI platform architecture and building agent based systems for enterprise clients, and I lead the teams that deliver them.
+I am applying for the Head of AI Engineering role at GoOpti. I currently lead AI and data science at a major software services firm. I design AI platforms and the agent-based systems built on them for enterprise clients, and I manage the teams that deliver that work.
 
-I have 15 years in technology leadership, with the last 5 years focused on generative AI. The architecture and agents focus in this role is a close match for the work I do now.
+I have 15 years in technology leadership and have spent the last 5 on generative AI and agentic systems. I have led an enterprise-wide data and AI strategy at a company with more than $5 billion in revenue, owned engineering budgets above $10 million, and led organizations of more than 50 people.
 
-Thank you for your consideration.
+The architecture and agent work in this role is what I do every day. I would welcome a conversation about what your team is building.
 
-Thank you, Raja
+Regards,
+Raja Gopalan
 - Which best describes your involvement in hands-on technical work over the past 12 months? → I oversee technical teams and strategy but am rarely involved in hands-on technical work.
 - Have you had ownership and led pricing, packaging and commercialization strategies? → Yes
 - How many years have you worked in field services domain? → 15
