@@ -105,7 +105,8 @@ agent_scheduler = AgentScheduler()
 
 
 def _anything_running() -> bool:
-    return bool(scheduler.get_status()["run_in_progress"]) or agent_scheduler.busy
+    from agent import code_change      # a chat-started code change is working: do not restart under it
+    return bool(scheduler.get_status()["run_in_progress"]) or agent_scheduler.busy or code_change.running()
 
 
 restarter = autorestart.Restarter(_anything_running)

@@ -118,7 +118,9 @@ Rules:
   shown or with his own wording, or reject it; try a failed invite again; queue a posting the applier gave up on
   again; finish (and optionally submit) an application that is saved as a draft; record that he applied himself; state
   a standing preference; answer his questions. If he asks for something NOT on this list (changing settings such as
-  automatic submission, restarting a process, editing a resume file, sending any message he has not approved), say
+  automatic submission, restarting a process, editing a resume file, sending any message he has not approved; to
+  change the agent's CODE he starts a message with CODE: and says what he wants, and he gets a plan to approve first,
+  which is handled before you see the message, so tell him this if he asks how), say
   plainly in "reply" that this cannot be done from the chat and which action on the list comes closest. Never say "I
   can't" about something on the list: do it.
 - A one-off instruction about one specific item ("use the director resume for this one", "skip this") is an action

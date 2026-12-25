@@ -12,7 +12,7 @@ import logging
 import re
 from datetime import datetime
 
-from . import chatlog, config, gmail_client, confirmations, decisions, feedback, interpret, manual, outreach, queue_tool, questions, reporter, router, tracker
+from . import chatlog, code_change, config, gmail_client, confirmations, decisions, feedback, interpret, manual, outreach, queue_tool, questions, reporter, router, tracker
 from .store import locked, read_json, write_json
 
 SEEN = "approvals_seen.json"
@@ -152,6 +152,10 @@ def handle_reply(text: str, via: str, source: str, about: str = None) -> bool:
     A button or an exact command acts at once. Any other typed text is read by the model (agent.router), checked in
     code, acted on, and acknowledged with what he said and what was done. If the model cannot be reached the plain
     rules in agent.interpret are used instead. True if anything was done."""
+    code = code_change.handle(strip_quoted(text), source)   # CODE: ... is matched here, before any AI reading
+    if code is not None:
+        reporter.enqueue("notice", "Code change", code, email=(source != "whatsapp"))
+        return True
     cmd = parse(text)
     if cmd:
         _answer(cmd, source)

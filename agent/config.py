@@ -16,6 +16,10 @@ FEEDBACK_MODEL = os.environ.get("AGENT_FEEDBACK_MODEL", "claude-sonnet-5-5")
 # UI strings are short and translated once, then cached, so the small model is enough.
 TRANSLATE_MODEL = os.environ.get("AGENT_TRANSLATE_MODEL", "claude-haiku-5-5")
 
+# Chat-driven code changes (agent.code_change): the planner reads, the builder edits.
+CODE_PLAN_MODEL = os.environ.get("AGENT_CODE_PLAN_MODEL", "claude-sonnet-5-5")
+CODE_BUILD_MODEL = os.environ.get("AGENT_CODE_BUILD_MODEL", "claude-opus-5-5")
+
 # A claimed posting is treated as abandoned after this long.
 CLAIM_STALE_MINUTES = 70
 
