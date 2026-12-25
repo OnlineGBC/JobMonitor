@@ -1,11 +1,15 @@
-"""Change the agent's code from WhatsApp. PHASE 1: plan, approve, build on a separate branch, test, report.
-Nothing is merged into the live code; that is a later phase.
+"""Change the agent's code from WhatsApp: plan, approve, build on a separate branch, test, report, then (with a
+typed confirm code) merge into the live code and push, and undo.
 
     CODE: <what you want changed>   start a change; a plan comes back on WhatsApp
     CODE <id>: <answer>             answer the one question the planner may ask before it plans
     CODE GO <id>                    approve the plan: it is built and tested on branch chat/<id>
     CODE NO <id>                    cancel the change, or discard what was built
     CODE TEST <id>                  run the tests on a change that was held back for your review
+    CODE MERGE <id> <code>          merge a built and tested change into the live code and push it. The code comes
+                                    in the built report (or send CODE MERGE <id> for a fresh one); it is typed on
+                                    purpose, so a stray tap or a "yes" can never merge anything
+    CODE UNDO <id>                  reverse a merged change (a revert commit, pushed)
 
 Only WhatsApp can start or move a change (the webhook has already checked the signature and Raja's number); an
 emailed copy of these words is refused. These words are matched here, in code, before the AI reply reader sees
@@ -25,19 +29,33 @@ How a change is made safe:
     tests are NOT run automatically; the change waits for you to read it (CODE TEST <id> runs them afterwards).
   * Tests run in a stripped environment (no API keys, a throwaway data folder). Failures are given back to the
     builder for up to two repairs.
+
+How a merge is made safe (all plain code, no model):
+  * The confirm code is 4 characters, valid 6 hours, void after 3 wrong tries, tied to that one change.
+  * The merge waits until no agent process (discovery, applier, sender, acceptance) is running, and while it waits the
+    scheduler starts nothing new, so no run ever sees half-old, half-new code.
+  * It refuses if the branch is not exactly the commit that was tested, if the diff now fails the protected-path
+    checks, if a file it changes has uncommitted edits in the live folder, or if main changed one of those files since
+    the build. If main moved on unrelated files it first merges in a scratch copy and runs the whole test suite there.
+  * The merge is a --no-ff merge commit, so UNDO is one `git revert -m 1`. UNDO refuses (and leaves the tree clean)
+    if later commits conflict with it.
+  * Afterwards it reports whether the web UI restarted itself, and says so plainly if it did not.
 """
 import ast
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from . import config, reporter
@@ -46,7 +64,7 @@ from .store import data_dir, locked, read_json, write_json
 ROOT = Path(__file__).resolve().parent.parent
 FILE = "code_changes.json"
 
-RUNNING = ("PLANNING", "BUILDING", "TESTING")      # sessions working; NEEDS ANSWER and PLAN READY are waiting on him
+RUNNING = ("PLANNING", "BUILDING", "TESTING", "MERGING", "UNDOING")      # working; NEEDS ANSWER, PLAN READY, READY wait on him
 STALE_SECONDS = 60 * 60              # a running change that has not moved for an hour is treated as dead
 MAX_REQUEST = 1500
 MAX_ANSWER = 500
@@ -55,6 +73,12 @@ ANSWER_EXPIRES = 24 * 3600
 MAP_CHARS = 14_000
 MAX_ROUNDS = 3                       # the first build plus two repairs
 MAX_CHANGED_LINES = 1200
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"      # no 0/O, 1/I/L: easy to read and type
+CODE_LEN, CODE_TTL, CODE_TRIES = 4, 6 * 3600, 3
+IDLE_WAIT, IDLE_POLL = 40 * 60, 15                    # how long a merge waits for the agent processes to finish
+RESTART_WAIT = 7 * 60
+IDENT = ["-c", "user.name=JobMonitor agent", "-c", "user.email=agent@localhost"]
+WEB_UI_LOADS = (re.compile(r"^[^/]+\.py$"), re.compile(r"^agent/[^/]+\.py$"), re.compile(r"^templates/[^/]+\.html$"))
 
 PLAN_BUDGET, BUILD_BUDGET = 1.0, 3.0           # dollars per session
 PLAN_TIMEOUT, BUILD_TIMEOUT, TEST_TIMEOUT = 600, 1500, 900
@@ -94,13 +118,21 @@ class CodeChangeError(RuntimeError):
 _REQUEST = re.compile(r"^\s*code\s*:\s*(\S.*)$", re.I | re.S)
 _DECIDE = re.compile(r"^\s*code\s+(go|no|test)\s+([0-9a-f]{8})\s*[.!]?\s*$", re.I)
 _ANSWER = re.compile(r"^\s*code\s+([0-9a-f]{8})\s*:\s*(\S.*)$", re.I | re.S)
+_MERGE = re.compile(r"^\s*code\s+merge\s+([0-9a-f]{8})(?:\s+([0-9a-z]{3,8}))?\s*[.!]?\s*$", re.I)
+_UNDO = re.compile(r"^\s*code\s+undo\s+([0-9a-f]{8})\s*[.!]?\s*$", re.I)
 
 
 def parse(text: str):
-    """('request', text) | ('answer', (id, text)) | ('go'|'no'|'test', id) | None."""
+    """('request', text) | ('answer', (id, text)) | ('merge', (id, code or None)) | ('go'|'no'|'test'|'undo', id) | None."""
     r = _REQUEST.match(text or "")
     if r:
         return "request", r.group(1).strip()
+    mg = _MERGE.match(text or "")
+    if mg:
+        return "merge", (mg.group(1).lower(), (mg.group(2) or "").upper() or None)
+    un = _UNDO.match(text or "")
+    if un:
+        return "undo", un.group(1).lower()
     a = _ANSWER.match(text or "")
     if a:
         return "answer", (a.group(1).lower(), a.group(2).strip())
@@ -119,9 +151,9 @@ def handle(text: str, source: str):
         return "Code changes can only be started from WhatsApp, not from email. Nothing was done."
     kind, arg = cmd
     try:
-        if kind == "answer":
-            return answer(*arg)
-        return {"request": request, "go": go, "no": discard, "test": retest}[kind](arg)
+        if kind in ("answer", "merge"):
+            return {"answer": answer, "merge": merge}[kind](*arg)
+        return {"request": request, "go": go, "no": discard, "test": retest, "undo": undo}[kind](arg)
     except CodeChangeError as e:
         return str(e)
     except Exception as e:                      # never leave him without an answer
@@ -175,6 +207,11 @@ def running() -> bool:
     return active() is not None
 
 
+def holding_agents() -> bool:
+    """True while a merge or undo is waiting to change the live code: the scheduler starts no new agent run."""
+    return any(c["status"] in ("MERGING", "UNDOING") and not _stale(c) for c in all_changes())
+
+
 # ---- commands -------------------------------------------------------------------------------------------
 
 def _launch(cid: str, stage: str) -> None:
@@ -205,7 +242,7 @@ def request(text: str) -> str:
     _add({"id": cid, "request": text, "status": "PLANNING", "created": _now(), "updated": _now(), "cost": 0.0})
     _launch_or_fail(cid, "plan")
     return (f"Got it. Planning change {cid}. The plan comes back here. Nothing is built until you "
-            f"approve it, and nothing in the live code changes in this phase.")
+            f"approve it, and nothing reaches the live code without your confirm code.")
 
 
 def answer(cid: str, text: str) -> str:
@@ -262,18 +299,71 @@ def discard(cid: str) -> str:
         return f"No code change {cid}."
     if rec["status"] in RUNNING and not _stale(rec):
         return f"Change {cid} is still {rec['status'].lower()}. Send CODE NO {cid} once it has reported."
-    if rec["status"] in ("REJECTED", "MERGED"):
+    if rec["status"] == "MERGED":
+        return f"Change {cid} is already merged into the live code. CODE UNDO {cid} reverses it."
+    if rec["status"] in ("REJECTED", "UNDONE"):
         return f"Change {cid} is already {rec['status'].lower()}."
     _remove_worktree(rec)
     _update(cid, status="REJECTED")
     return f"Change {cid} is cancelled and its branch and working copy are removed. Nothing in the live code changed."
 
 
+def _new_merge_code(cid: str) -> str:
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
+    _update(cid, merge_code=code, merge_expires=_now() + CODE_TTL, merge_tries=0)
+    return code
+
+
+def merge_instruction(cid: str, code: str) -> str:
+    return (f"To merge into the live code and push to GitHub, send:\nCODE MERGE {cid} {code}\n"
+            f"(valid 6 hours; CODE UNDO {cid} reverses a merge)")
+
+
+def merge(cid: str, code):
+    rec = get(cid)
+    if rec is None:
+        return f"No code change {cid}."
+    if rec["status"] != "READY":
+        return f"Change {cid} is {rec['status'].lower()}; only a change that is built and tested can be merged."
+    if active():
+        return _busy_message()
+    if not code:
+        return merge_instruction(cid, _new_merge_code(cid))
+    good = rec.get("merge_code")
+    if not good or _now() > rec.get("merge_expires", 0):
+        return f"There is no valid code for change {cid} (a code lasts 6 hours). Send CODE MERGE {cid} to get a new one."
+    if not hmac.compare_digest(code.upper().encode(), good.encode()):
+        tries = rec.get("merge_tries", 0) + 1
+        if tries >= CODE_TRIES:
+            _update(cid, merge_code=None, merge_tries=tries)
+            return f"That code is not right, and it is now void. Send CODE MERGE {cid} to get a new one."
+        _update(cid, merge_tries=tries)
+        return f"That code is not right. {CODE_TRIES - tries} tries left. Nothing was merged."
+    _update(cid, status="MERGING", merge_code=None)
+    _launch_or_fail(cid, "merge")
+    return (f"Merging change {cid}. I wait until no agent run is in progress (and start none meanwhile), then merge, "
+            f"push and tell you the result here.")
+
+
+def undo(cid: str):
+    rec = get(cid)
+    if rec is None:
+        return f"No code change {cid}."
+    if rec["status"] != "MERGED":
+        return f"Change {cid} is {rec['status'].lower()}; only a merged change can be undone."
+    if active():
+        return _busy_message()
+    _update(cid, status="UNDOING")
+    _launch_or_fail(cid, "undo")
+    return (f"Undoing change {cid}. I wait until no agent run is in progress, then revert it, push and tell you the "
+            f"result here.")
+
+
 def _launch_or_fail(cid: str, stage: str) -> None:
     try:
         LAUNCH(cid, stage)
     except Exception as e:
-        _update(cid, status="FAILED", error=f"could not start the {stage} step: {e}")
+        _update(cid, status={"merge": "READY", "undo": "MERGED"}.get(stage, "FAILED"), error=f"could not start the {stage} step: {e}")
         raise CodeChangeError(f"Could not start the {stage} step for change {cid}: {e}")
 
 
@@ -734,10 +824,11 @@ def _finish(cid: str, info: dict, said: str, cost: float, tests: str) -> None:
          f"Chat change {cid}: {get(cid)['request'][:120]}", cwd=wt)
     _update(cid, status="READY", said=said, cost=round(cost, 4), tests=tests, files=info["files"], stat=info["stat"],
             commit=_git("rev-parse", "HEAD", cwd=wt).strip())
+    code = _new_merge_code(cid)
     _notice(cid, f"Code change {cid} built",
-            f"Code change {cid} is built and tested. It is NOT merged.\n\n{_short(said, 260)}\n\n"
-            f"Files: {_short(', '.join(info['files']), 200)}\n{info['stat']}\nTests: {tests}\nCost: ${cost:.2f}\n\n"
-            f"{_diff_hint(cid)}\nThe live code is unchanged; merging comes in the next phase.",
+            f"Code change {cid} is built and tested. NOT merged yet.\n\n{_short(said, 200)}\n\n"
+            f"Files: {_short(', '.join(info['files']), 150)}\n{info['stat']}\nTests: {tests}\nCost: ${cost:.2f}\n"
+            f"{_diff_hint(cid)}\n\n{merge_instruction(cid, code)}",
             buttons=[(f"CODE NO {cid}", "Discard")])
 
 
@@ -755,19 +846,198 @@ def _hold(cid: str, status: str, info: dict, said: str, cost: float, tests) -> N
             f"Code change {cid}: {why}.\n{lines}\n\nFiles: {_short(', '.join(info['files']), 200)}\n{nxt}", buttons=buttons)
 
 
+# ---- merge and undo (plain code; run as `python -m agent.code_change run <id> merge|undo`) -----------------
+
+def _git_ok(*args, cwd=None) -> bool:
+    return subprocess.run(["git", *args], cwd=str(cwd or ROOT), capture_output=True).returncode == 0
+
+
+def _agents_running() -> bool:
+    """True if the scheduler's state file says an agent process is running (and the run is not older than its cap)."""
+    from . import scheduler
+    now = _now()
+    return any(st.get("last_status") == "running" and now - (st.get("last_start") or 0) < scheduler.CAP_SECONDS + 120
+               for st in scheduler.load_state().values())
+
+
+def _wait_idle(cid: str) -> None:
+    deadline = _now() + IDLE_WAIT
+    while _agents_running():
+        if _now() > deadline:
+            raise CodeChangeError(f"agent runs were still in progress after {IDLE_WAIT // 60} minutes")
+        _update(cid)                                   # a sign of life, so the change does not look stale
+        time.sleep(IDLE_POLL)
+
+
+def _dirty_files() -> set:
+    out = set()
+    for ln in _git("status", "--porcelain").splitlines():
+        for part in ln[3:].split(" -> "):
+            out.add(part.strip().strip('"'))
+    return out
+
+
+def _push():
+    r = subprocess.run(["git", "push"], cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.returncode == 0, (r.stderr or r.stdout).strip()[-300:]
+
+
+PUSH = _push          # replaced in tests
+
+
+def _restarted_since(since: float) -> bool:
+    log = ROOT / "logs" / "screen_compare.log"
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, log.stat().st_size - 300_000))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    for m in re.finditer(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ \[INFO\] Code changed \(", text, re.M):
+        if datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp() >= since - 1:
+            return True
+    return False
+
+
+def _restart_note(files: list, since: float) -> str:
+    """What he must do about the web UI: nothing if it restarts itself, which this checks in the log."""
+    if not any(rx.match(f) for f in files for rx in WEB_UI_LOADS):
+        return "No restart needed--none of the changed files is loaded by the web UI."
+    if os.environ.get("AUTO_RESTART", "1").strip().lower() in ("0", "false", ""):
+        return "Restart the web UI: automatic restart is turned off (AUTO_RESTART=0), so it is still running the old code."
+    deadline = _now() + RESTART_WAIT
+    while _now() < deadline:
+        if _restarted_since(since):
+            return "No restart needed--the code updated itself."
+        time.sleep(10)
+    return ("The web UI has not restarted yet. It restarts itself as soon as nothing is running, so no action is "
+            "needed unless it is still on the old code in a while.")
+
+
+def _back(cid: str, status: str, why: str) -> None:
+    """A merge or undo that could not go ahead: put the change back as it was and say why."""
+    logging.error(f"code change {cid}: back to {status}: {why}")
+    _update(cid, status=status, error=why)
+    buttons = [(f"CODE NO {cid}", "Discard")] if status == "READY" else [(f"CODE UNDO {cid}", "Undo")]
+    retry = (f"Nothing was merged. Send CODE MERGE {cid} to try again, or CODE NO {cid} to discard it."
+             if status == "READY" else f"Nothing was reverted. Send CODE UNDO {cid} to try again.")
+    _notice(cid, f"Code change {cid}: not done", f"Code change {cid} was not {'merged' if status == 'READY' else 'undone'}.\n"
+            f"{_short(why, 520)}\n\n{retry}", buttons=buttons)
+
+
+def _check_committed(base: str, tip: str) -> list:
+    names = [ln.split("\t") for ln in _git("diff", "--name-status", "-M", base, tip).splitlines() if ln]
+    return check_files(names) + check_hunks(_git("diff", "-U0", base, tip))
+
+
+def _combined_tests_pass(cid: str, head: str, branch: str) -> None:
+    """main moved since the build: merge in a scratch copy and run the whole suite there before touching main."""
+    tmp = WORKTREE_ROOT / f"{cid}-merge"
+    _git("worktree", "add", "--detach", str(tmp), head)
+    try:
+        r = subprocess.run(["git", *IDENT, "merge", "--no-commit", "--no-ff", branch], cwd=str(tmp), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise CodeChangeError("it no longer merges cleanly with the code that was committed since the build: "
+                                  + (r.stdout or r.stderr).strip()[-200:])
+        ok, summary, _ = run_tests(tmp)
+        if not ok:
+            raise CodeChangeError(f"the tests fail on the combined code ({summary})")
+    finally:
+        _git("worktree", "remove", "--force", str(tmp), check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+        _git("worktree", "prune", check=False)
+
+
+def run_merge(cid: str) -> None:
+    rec = get(cid)
+    branch, base, files = f"chat/{cid}", rec["base"], rec["files"]
+    try:
+        _wait_idle(cid)
+        tip = _git("rev-parse", branch).strip()
+        if tip != rec["commit"]:
+            raise CodeChangeError("the branch is not the commit that was tested, so it will not be merged")
+        problems = _check_committed(base, tip)
+        if problems:
+            raise CodeChangeError("the safety checks refuse it now: " + "; ".join(problems[:3]))
+        busy = _dirty_files() & set(files)
+        if busy:
+            raise CodeChangeError("these files have uncommitted edits in the live folder: " + ", ".join(sorted(busy)[:5])
+                                  + ". Commit or discard those edits first.")
+        head = _git("rev-parse", "HEAD").strip()
+        if head != base:
+            moved = set(_git("diff", "--name-only", base, head).split()) & set(files)
+            if moved:
+                raise CodeChangeError("main changed these files since the build: " + ", ".join(sorted(moved)[:5])
+                                      + ". Discard this change and ask for it again.")
+            _combined_tests_pass(cid, head, branch)
+        try:
+            _git(*IDENT, "merge", "--no-ff", "-m", f"Chat change {cid}: {rec['request'][:120]}", branch)
+        except CodeChangeError:
+            _git("merge", "--abort", check=False)
+            raise
+    except CodeChangeError as e:
+        return _back(cid, "READY", str(e))
+    merged = _git("rev-parse", "HEAD").strip()
+    pushed, push_msg = PUSH()
+    since = _now()
+    _remove_worktree(rec)
+    _update(cid, status="MERGED", merge_commit=merged, pushed=pushed, push_error=None if pushed else push_msg, merged_at=since)
+    note = _restart_note(files, since)
+    _notice(cid, f"Code change {cid} merged",
+            f"Code change {cid} is merged into the live code ({merged[:7]}) "
+            + ("and pushed to GitHub." if pushed else f"but the push to GitHub FAILED: {_short(push_msg, 160)}")
+            + f"\n\nFiles: {_short(', '.join(files), 200)}\nTests: {rec.get('tests')}\n\n{note}\n\nCODE UNDO {cid} reverses it.",
+            buttons=[(f"CODE UNDO {cid}", "Undo")])
+
+
+def run_undo(cid: str) -> None:
+    rec = get(cid)
+    files, mc = rec["files"], rec["merge_commit"]
+    try:
+        _wait_idle(cid)
+        if not _git_ok("merge-base", "--is-ancestor", mc, "HEAD"):
+            raise CodeChangeError("the merge commit is no longer part of the current branch")
+        busy = _dirty_files() & set(files)
+        if busy:
+            raise CodeChangeError("these files have uncommitted edits in the live folder: " + ", ".join(sorted(busy)[:5])
+                                  + ". Commit or discard those edits first.")
+        try:
+            _git(*IDENT, "revert", "-m", "1", "--no-edit", mc)
+        except CodeChangeError as e:
+            _git("revert", "--abort", check=False)
+            raise CodeChangeError("later changes overlap with it, so it cannot be reverted automatically: " + str(e)[-160:])
+    except CodeChangeError as e:
+        return _back(cid, "MERGED", str(e))
+    undone = _git("rev-parse", "HEAD").strip()
+    pushed, push_msg = PUSH()
+    since = _now()
+    _update(cid, status="UNDONE", undo_commit=undone, undo_pushed=pushed)
+    note = _restart_note(files, since)
+    _notice(cid, f"Code change {cid} undone",
+            f"Code change {cid} is reversed ({undone[:7]}) "
+            + ("and pushed to GitHub." if pushed else f"but the push to GitHub FAILED: {_short(push_msg, 160)}")
+            + f"\n\n{note}")
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    if len(argv) != 3 or argv[0] != "run" or argv[2] not in ("plan", "build", "test"):
-        print("usage: python -m agent.code_change run <id> plan|build|test")
+    if len(argv) != 3 or argv[0] != "run" or argv[2] not in ("plan", "build", "test", "merge", "undo"):
+        print("usage: python -m agent.code_change run <id> plan|build|test|merge|undo")
         return 2
-    stage = {"plan": run_plan, "build": run_build, "test": run_test_only}[argv[2]]
+    stage = {"plan": run_plan, "build": run_build, "test": run_test_only, "merge": run_merge, "undo": run_undo}[argv[2]]
     try:
         stage(argv[1])
     except Exception as e:                      # never end a stage without telling him
         logging.exception("code change stage crashed")
         try:
-            _fail(argv[1], f"running the {argv[2]} step", e)
+            if argv[2] in ("merge", "undo"):     # never throw away a built change because a merge crashed
+                _git("merge", "--abort", check=False)
+                _git("revert", "--abort", check=False)
+                _back(argv[1], "READY" if argv[2] == "merge" else "MERGED", f"the {argv[2]} step crashed: {e}")
+            else:
+                _fail(argv[1], f"running the {argv[2]} step", e)
         except Exception:
             pass
         return 1

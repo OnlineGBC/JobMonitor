@@ -139,9 +139,11 @@ class AgentScheduler:
         now = self.clock()
         started = []
         state = load_state()
+        from . import code_change
+        hold = code_change.holding_agents()      # a merge is waiting to change the code: start nothing new
         for name, cfg in PROCESSES.items():
             s = state[name]
-            if not s["enabled"] or name in self._running or not built(name):
+            if hold or not s["enabled"] or name in self._running or not built(name):
                 continue
             due = s.get("next_due")
             if due is not None and now < due:

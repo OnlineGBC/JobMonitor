@@ -112,6 +112,10 @@ class Words(unittest.TestCase):
         self.assertEqual(cc.parse("CODE GO 0123abcd"), ("go", "0123abcd"))
         self.assertEqual(cc.parse("code no 0123ABCD."), ("no", "0123abcd"))
         self.assertEqual(cc.parse("CODE TEST 0123abcd"), ("test", "0123abcd"))
+        self.assertEqual(cc.parse("CODE MERGE 0123abcd k7p2"), ("merge", ("0123abcd", "K7P2")))
+        self.assertEqual(cc.parse("code merge 0123abcd"), ("merge", ("0123abcd", None)))
+        self.assertEqual(cc.parse("CODE UNDO 0123abcd"), ("undo", "0123abcd"))
+        self.assertIsNone(cc.parse("CODE MERGE"))
         self.assertEqual(cc.parse("CODE 0123ABCD: skip it silently"), ("answer", ("0123abcd", "skip it silently")))
         self.assertEqual(cc.parse("code: 0123abcd: hmm"), ("request", "0123abcd: hmm"))
         for text in ("hello", "make the code shorter", "CODE GO", "CODE GO xyz", "CODE:", "decode: x", ""):
@@ -470,6 +474,286 @@ class Isolation(Base):
         prompt = self.calls[0]["prompt"]
         self.assertIn("agent/foo.py", prompt)
         self.assertNotIn("resumes/me.txt", prompt)
+
+
+def head(root):
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root), capture_output=True, text=True).stdout.strip()
+
+
+def commit_in(root, rel, text, msg="main moves on"):
+    p = Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    sh("add", "-A", cwd=root)
+    sh("commit", "-q", "-m", msg, cwd=root)
+
+
+class Merging(Base):
+    def setUp(self):
+        super().setUp()
+        self.pushes = []
+        for p in (mock.patch.object(cc, "PUSH", lambda: (self.pushes.append(1) or True, "")),
+                  mock.patch.object(cc, "_restart_note", lambda files, since: "NOTE: restart check"),
+                  mock.patch.object(cc, "_agents_running", lambda: False),
+                  mock.patch("agent.code_change.time.sleep", lambda s: None)):
+            p.start()
+
+    def ready(self):
+        cid = self.built(good_edit)
+        self.assertEqual(self.status(cid), "READY")
+        return cid
+
+    def merged(self, cid):
+        cc.handle(f"CODE MERGE {cid} {cc.get(cid)['merge_code']}", "whatsapp")
+        cc.run_merge(cid)
+
+    def foo(self):
+        return (self.root / "agent" / "foo.py").read_text()
+
+    # -- the confirm code
+    def test_the_built_report_carries_a_typed_confirm_code(self):
+        cid = self.ready()
+        rec = cc.get(cid)
+        self.assertEqual(len(rec["merge_code"]), 4)
+        self.assertTrue(all(c in cc.CODE_ALPHABET for c in rec["merge_code"]))
+        self.assertIn(f"CODE MERGE {cid} {rec['merge_code']}", self.wa_text())
+        self.assertLessEqual(len(self.wa_text()), 1000)
+        self.assertGreater(rec["merge_expires"], time.time() + 5 * 3600)
+        self.assertEqual([b[1] for b in self.last_wa().kwargs["buttons"]], ["Discard"])   # no tap can merge
+
+    def test_asking_without_a_code_issues_a_fresh_one_and_only_for_a_ready_change(self):
+        cid = self.ready()
+        old = cc.get(cid)["merge_code"]
+        msg = cc.handle(f"CODE MERGE {cid}", "whatsapp")
+        new = cc.get(cid)["merge_code"]
+        self.assertIn(f"CODE MERGE {cid} {new}", msg)
+        self.assertEqual(self.status(cid), "READY")
+        other = self.new_change()
+        self.assertIn("only a change that is built and tested", cc.handle(f"CODE MERGE {other}", "whatsapp"))
+
+    def test_wrong_codes_expiry_and_the_third_strike(self):
+        cid = self.ready()
+        good = cc.get(cid)["merge_code"]
+        bad = "ZZZZ" if good != "ZZZZ" else "YYYY"
+        self.assertIn("2 tries left", cc.handle(f"CODE MERGE {cid} {bad}", "whatsapp"))
+        self.assertIn("1 tries left", cc.handle(f"CODE MERGE {cid} {bad}", "whatsapp"))
+        self.assertIn("now void", cc.handle(f"CODE MERGE {cid} {bad}", "whatsapp"))
+        self.assertIn("no valid code", cc.handle(f"CODE MERGE {cid} {good}", "whatsapp"))   # even the right one is void now
+        self.assertEqual(self.status(cid), "READY")
+        fresh = cc._new_merge_code(cid)
+        cc._update(cid, merge_expires=time.time() - 1)                                        # expired
+        self.assertIn("no valid code", cc.handle(f"CODE MERGE {cid} {fresh}", "whatsapp"))
+        self.assertEqual(self.launched[-1][1], "build")                                       # nothing was launched to merge
+
+    def test_the_right_code_starts_a_merge_that_holds_everything_else_off(self):
+        cid = self.ready()
+        self.assertIn("Merging change", cc.handle(f"CODE MERGE {cid} {cc.get(cid)['merge_code'].lower()}", "whatsapp"))
+        self.assertEqual(self.status(cid), "MERGING")
+        self.assertEqual(self.launched[-1], (cid, "merge"))
+        self.assertIsNone(cc.get(cid)["merge_code"])                     # a code works once
+        self.assertTrue(cc.holding_agents())
+        self.assertTrue(cc.running())
+        self.assertIn("at a time", cc.handle("CODE: something else", "whatsapp").lower())
+
+    # -- the merge
+    def test_a_confirmed_merge_lands_pushes_and_cleans_up(self):
+        cid = self.ready()
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+        self.assertIn("return 2", self.foo())
+        parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=str(self.root),
+                                 capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(parents), 3)                                # a merge commit: commit + two parents
+        self.assertEqual(head(self.root), cc.get(cid)["merge_commit"])
+        self.assertEqual(self.pushes, [1])
+        self.assertFalse(cc._worktree_path(cid).exists())
+        self.assertNotIn(f"chat/{cid}", subprocess.run(["git", "branch"], cwd=str(self.root), capture_output=True, text=True).stdout)
+        self.assertIn("pushed to GitHub", self.wa_text())
+        self.assertIn("NOTE: restart check", self.wa_text())
+        self.assertIn(f"CODE UNDO {cid}", self.wa_text())
+        self.assertFalse(cc.holding_agents())
+
+    def test_a_failed_push_is_reported_plainly(self):
+        cid = self.ready()
+        with mock.patch.object(cc, "PUSH", lambda: (False, "no route to host")):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+        self.assertFalse(cc.get(cid)["pushed"])
+        self.assertIn("push to GitHub FAILED", self.wa_text())
+        self.assertIn("no route to host", self.wa_text())
+
+    def test_it_waits_for_the_agent_processes_to_finish(self):
+        cid = self.ready()
+        answers_ = iter([True, True, False])
+        with mock.patch.object(cc, "_agents_running", lambda: next(answers_)):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+
+    def test_it_gives_up_if_the_agents_never_finish(self):
+        cid = self.ready()
+        with mock.patch.object(cc, "_agents_running", lambda: True), mock.patch.object(cc, "IDLE_WAIT", -1):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("still in progress", self.wa_text())
+        self.assertIn("return 1", self.foo())
+
+    def test_uncommitted_edits_to_a_file_it_changes_stop_the_merge(self):
+        cid = self.ready()
+        (self.root / "agent" / "foo.py").write_text("def foo():\n    return 99  # my edit\n")
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("uncommitted edits", self.wa_text())
+        self.assertIn("my edit", self.foo())                              # his edit is untouched
+
+    def test_uncommitted_edits_to_other_files_do_not_stop_it(self):
+        cid = self.ready()
+        (self.root / "requirements.txt").write_text("flask\nmine\n")
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+        self.assertIn("mine", (self.root / "requirements.txt").read_text())
+
+    def test_main_moving_on_unrelated_files_is_merged_after_a_combined_test_run(self):
+        cid = self.ready()
+        commit_in(self.root, "agent/other.py", "X = 1\n")
+        with mock.patch.object(cc, "run_tests", wraps=cc.run_tests) as rt:
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+        self.assertEqual(rt.call_count, 1)
+        self.assertNotEqual(Path(rt.call_args.args[0]).resolve(), self.root.resolve())     # tested in a scratch copy
+        self.assertTrue((self.root / "agent" / "other.py").exists())
+
+    def test_main_changing_the_same_file_stops_the_merge(self):
+        cid = self.ready()
+        commit_in(self.root, "agent/foo.py", "def foo():\n    return 5\n")
+        before = head(self.root)
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("main changed these files", self.wa_text())
+        self.assertEqual(head(self.root), before)
+
+    def test_tests_that_fail_on_the_combined_code_stop_the_merge_before_main_is_touched(self):
+        cid = self.ready()
+        commit_in(self.root, "tests/test_other.py", "import unittest\nfrom agent import foo\n\n\nclass T(unittest.TestCase):\n"
+                  "    def test_other(self):\n        self.assertEqual(foo.foo(), 1)\n")
+        before = head(self.root)
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("tests fail on the combined code", self.wa_text())
+        self.assertEqual(head(self.root), before)
+        self.assertIn("return 1", self.foo())
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=str(self.root), capture_output=True,
+                                        text=True).stdout.strip(), "")
+
+    def test_a_branch_that_moved_after_testing_is_refused(self):
+        cid = self.ready()
+        wt = cc._worktree_path(cid)
+        (wt / "agent" / "extra.py").write_text("Y = 1\n")
+        sh("add", "-A", cwd=wt)
+        sh("commit", "-q", "-m", "sneaky", cwd=wt)
+        self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("not the commit that was tested", self.wa_text())
+
+    def test_the_protected_path_check_is_run_again_at_merge_time(self):
+        cid = self.ready()
+        with mock.patch.object(cc, "PROTECTED_FILES", cc.PROTECTED_FILES | {"agent/foo.py"}):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("safety checks refuse it", self.wa_text())
+
+    def test_a_crash_in_the_merge_step_keeps_the_built_change(self):
+        cid = self.ready()
+        cc.handle(f"CODE MERGE {cid} {cc.get(cid)['merge_code']}", "whatsapp")
+        with mock.patch.object(cc, "_wait_idle", side_effect=RuntimeError("boom")):
+            self.assertEqual(cc.main(["run", cid, "merge"]), 1)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertTrue(cc._worktree_path(cid).exists())
+
+    # -- undo
+    def test_undo_reverses_the_merge_and_pushes(self):
+        cid = self.ready()
+        self.merged(cid)
+        self.assertIn("Undoing change", cc.handle(f"CODE UNDO {cid}", "whatsapp"))
+        self.assertEqual(self.status(cid), "UNDOING")
+        self.assertEqual(self.launched[-1], (cid, "undo"))
+        cc.run_undo(cid)
+        self.assertEqual(self.status(cid), "UNDONE")
+        self.assertIn("return 1", self.foo())
+        self.assertEqual(self.pushes, [1, 1])
+        self.assertIn("reversed", self.wa_text())
+
+    def test_an_undo_that_conflicts_with_later_work_leaves_the_tree_clean(self):
+        cid = self.ready()
+        self.merged(cid)
+        commit_in(self.root, "agent/foo.py", "def foo():\n    return 7\n", "later work on the same lines")
+        cc.handle(f"CODE UNDO {cid}", "whatsapp")
+        cc.run_undo(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+        self.assertIn("overlap", self.wa_text())
+        self.assertIn("return 7", self.foo())
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=str(self.root), capture_output=True,
+                                        text=True).stdout.strip(), "")
+
+    def test_undo_and_discard_only_when_they_make_sense(self):
+        cid = self.ready()
+        self.assertIn("only a merged change", cc.handle(f"CODE UNDO {cid}", "whatsapp"))
+        self.merged(cid)
+        self.assertIn("CODE UNDO", cc.handle(f"CODE NO {cid}", "whatsapp"))             # a merged change is not "discarded"
+        self.assertEqual(self.status(cid), "MERGED")
+
+    # -- the scheduler hold and the restart note
+    def test_the_scheduler_starts_nothing_while_a_merge_waits(self):
+        from agent import approvals, reporter, scheduler
+        cid = self.ready()
+        scheduler.set_enabled("discovery", True)
+        self.addCleanup(lambda: write_json("control.json", {}))
+        started = []
+        sched = scheduler.AgentScheduler(launcher=lambda m, c, l: started.append(m) or (0, False), rng=lambda lo, hi: lo)
+        with mock.patch.object(reporter, "process", lambda *a, **k: {}), mock.patch.object(reporter, "keepalive", lambda *a, **k: False), \
+                mock.patch.object(approvals, "process_whatsapp", lambda: 0):
+            cc._update(cid, status="MERGING")
+            self.assertEqual(sched.tick(sync=True), [])
+            self.assertEqual(started, [])
+            cc._update(cid, status="MERGED")
+            self.assertEqual(sched.tick(sync=True), ["discovery"])
+
+    def test_idle_means_no_agent_process_is_marked_running(self):
+        from agent import scheduler
+        self.addCleanup(lambda: write_json("control.json", {}))
+        mock.patch.stopall()                                              # use the real _agents_running here
+        write_json("control.json", {"applier": {"enabled": True, "last_status": "running", "last_start": time.time()}})
+        self.assertTrue(cc._agents_running())
+        write_json("control.json", {"applier": {"enabled": True, "last_status": "running",
+                                                "last_start": time.time() - scheduler.CAP_SECONDS - 500}})
+        self.assertFalse(cc._agents_running())                            # a run older than its cap is a dead record
+        write_json("control.json", {"applier": {"enabled": True, "last_status": "exit 0", "last_start": time.time()}})
+        self.assertFalse(cc._agents_running())
+
+
+class RestartNote(unittest.TestCase):
+    def test_what_he_is_told_about_the_web_ui(self):
+        real = cc._restart_note
+        self.assertIn("No restart needed--none of the changed files", real(["tests/test_x.py", "docs/a.md"], time.time()))
+        with mock.patch.dict(os.environ, {"AUTO_RESTART": "0"}):
+            self.assertIn("Restart the web UI", real(["agent/foo.py"], time.time()))
+        with mock.patch.object(cc, "_restarted_since", return_value=True):
+            self.assertEqual(real(["agent/foo.py"], time.time()), "No restart needed--the code updated itself.")
+        with mock.patch.object(cc, "_restarted_since", return_value=False), mock.patch.object(cc, "RESTART_WAIT", -1):
+            self.assertIn("has not restarted yet", real(["agent/foo.py"], time.time()))
+
+    def test_the_restart_is_read_from_the_log(self):
+        from datetime import datetime, timedelta
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        (root / "logs").mkdir()
+        now = datetime.now()
+        line = lambda when: f"{when:%Y-%m-%d %H:%M:%S},123 [INFO] Code changed (answers.py): restarting the web UI\n"
+        (root / "logs" / "screen_compare.log").write_text(line(now - timedelta(hours=1)) + "other line\n", encoding="utf-8")
+        with mock.patch.object(cc, "ROOT", root):
+            self.assertFalse(cc._restarted_since(time.time() - 60))
+            with open(root / "logs" / "screen_compare.log", "a", encoding="utf-8") as f:
+                f.write(line(now + timedelta(seconds=5)))
+            self.assertTrue(cc._restarted_since(time.time() - 60))
 
 
 class Discarding(Base):
