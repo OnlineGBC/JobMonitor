@@ -20,6 +20,7 @@ FILES = {
     "agent/__init__.py": "",
     "agent/foo.py": "def foo():\n    return 1\n",
     "agent/vault.py": "SECRET = 1\n",
+    "agent/clearance.py": '"""Decides whether a posting needs a security clearance."""\n\n\ndef clearance_check(posting):\n    return "clearance" in posting\n',
     "agent/easy_apply.py": "def other():\n    return 1\n\n\ndef submit_application(page):\n    return 'checked'\n",
     "agent/answers.py": "BANNED_SCHOOLS = 'x'\n\n\ndef helper():\n    return 1\n",
     "tests/test_foo.py": ("import unittest\nfrom agent import foo\n\n\nclass T(unittest.TestCase):\n"
@@ -111,6 +112,8 @@ class Words(unittest.TestCase):
         self.assertEqual(cc.parse("CODE GO 0123abcd"), ("go", "0123abcd"))
         self.assertEqual(cc.parse("code no 0123ABCD."), ("no", "0123abcd"))
         self.assertEqual(cc.parse("CODE TEST 0123abcd"), ("test", "0123abcd"))
+        self.assertEqual(cc.parse("CODE 0123ABCD: skip it silently"), ("answer", ("0123abcd", "skip it silently")))
+        self.assertEqual(cc.parse("code: 0123abcd: hmm"), ("request", "0123abcd: hmm"))
         for text in ("hello", "make the code shorter", "CODE GO", "CODE GO xyz", "CODE:", "decode: x", ""):
             self.assertIsNone(cc.parse(text), text)
 
@@ -321,6 +324,107 @@ class Building(Base):
         self.assertNotIn("ANTHROPIC_API_KEY", seen)
         self.assertNotIn("SMTP_PASSWORD", seen)
         self.assertIn("AGENT_DATA_DIR", seen)
+
+
+class GoalPlanning(Base):
+    def question(self, text="QUESTION: Skip it, or ask you first?\nOPTIONS: skip it | ask me first"):
+        cid = self.new_change("skip jobs that need a security clearance")
+        self.script.append(lambda wt: (text, 0.05))
+        cc.run_plan(cid)
+        return cid
+
+    def test_the_planner_is_given_a_code_map_search_hits_and_the_files(self):
+        cid = self.new_change("when a posting requires a security clearance, skip it")
+        self.script.append(lambda wt: (PLAN, 0.05))
+        cc.run_plan(cid)
+        prompt = self.calls[0]["prompt"]
+        self.assertIn("agent/clearance.py: Decides whether a posting needs a security clearance. [clearance_check]", prompt)
+        self.assertIn("agent/clearance.py:4:def clearance_check", prompt)       # a line that mentions a word of the goal
+        self.assertIn("tests/test_foo.py", prompt)                                # the file list
+        self.assertIn("BEHAVIOR:", prompt)
+
+    def test_the_map_leaves_out_tests_and_the_search_leaves_out_tests(self):
+        wt, _ = cc._make_worktree("aaaa0000")
+        self.addCleanup(lambda: cc._remove_worktree({"id": "aaaa0000"}))
+        self.assertNotIn("test_foo", cc._code_map(wt))
+        self.assertNotIn("tests/", cc._search_hits(wt, "foo equals"))
+
+    def test_a_behavior_plan_is_accepted(self):
+        cid = self.new_change()
+        self.script.append(lambda wt: ("BEHAVIOR: it skips them.\nFILES: agent/foo.py\nTESTS: t\nRISKS: none", 0.05))
+        cc.run_plan(cid)
+        self.assertEqual(self.status(cid), "PLAN READY")
+
+    def test_the_options_are_the_first_line_only_and_button_sized(self):
+        q, options = cc.parse_question("QUESTION: Which one?\nOPTIONS: Match by job ID | A very long label that goes on | Tell me\n"
+                                       "Match by job ID: explained here\nTell me: explained there")
+        self.assertEqual(q, "Which one?")
+        self.assertEqual(options, ["Match by job ID", "A very long label tha…", "Tell me"][:1] + [options[1], "Tell me"])
+        self.assertTrue(all(len(o) <= 20 for o in options))
+        self.assertEqual(len(options), 3)
+
+    def test_a_question_waits_for_his_answer_with_buttons(self):
+        cid = self.question()
+        self.assertEqual(self.status(cid), "NEEDS ANSWER")
+        kw = self.last_wa().kwargs
+        self.assertEqual([b[1] for b in kw["buttons"]], ["skip it", "ask me first", "Cancel"])
+        self.assertEqual(kw["buttons"][0][0], f"CODE {cid}: skip it")
+        self.assertFalse(kw["email"])
+        self.assertIn("Skip it, or ask you first?", self.wa_text())
+        self.assertFalse(cc.running())                        # waiting on him is not "busy"
+        self.assertTrue(cc.handle("CODE: something else", "whatsapp").startswith("Got it"))
+
+    def test_three_options_make_three_buttons_and_none_makes_none(self):
+        cid = self.question("QUESTION: Which?\nOPTIONS: a | b | c")
+        self.assertEqual([b[1] for b in self.last_wa().kwargs["buttons"]], ["a", "b", "c"])
+        write_json(cc.FILE, [])
+        self.question("QUESTION: How should it work?")
+        self.assertNotIn("buttons", self.last_wa().kwargs)
+
+    def test_the_answer_starts_planning_again_with_the_answer_in_the_prompt(self):
+        cid = self.question()
+        self.assertIn("Planning change", cc.handle(f"CODE {cid}: skip it", "whatsapp"))
+        self.assertEqual(self.status(cid), "PLANNING")
+        self.assertEqual(self.launched[-1], (cid, "plan"))
+        self.script.append(lambda wt: (PLAN, 0.05))
+        cc.run_plan(cid)
+        self.assertEqual(self.status(cid), "PLAN READY")
+        prompt = self.calls[-1]["prompt"]
+        self.assertIn("You asked: Skip it, or ask you first?", prompt)
+        self.assertIn("He answered: skip it", prompt)
+        self.assertEqual(len([c for c in subprocess.run(["git", "worktree", "list"], cwd=str(self.root), capture_output=True,
+                                                          text=True).stdout.splitlines() if cid in c]), 1)   # one working copy, reused
+
+    def test_answers_only_count_for_a_waiting_question(self):
+        cid = self.new_change()
+        self.assertIn("not waiting", cc.handle(f"CODE {cid}: yes", "whatsapp"))
+        self.assertIn("No code change", cc.handle("CODE deadbeef: yes", "whatsapp"))
+        cid2 = self.question()
+        self.assertIn("limit", cc.handle(f"CODE {cid2}: " + "x" * 600, "whatsapp"))
+
+    def test_an_old_question_expires(self):
+        cid = self.question()
+        cc._update(cid, asked=time.time() - cc.ANSWER_EXPIRES - 5)
+        self.assertIn("cancelled", cc.handle(f"CODE {cid}: skip it", "whatsapp"))
+        self.assertEqual(self.status(cid), "REJECTED")
+
+    def test_after_two_answers_it_must_plan_and_a_third_question_fails(self):
+        cid = self.question()
+        cc.handle(f"CODE {cid}: one", "whatsapp")
+        self.script.append(lambda wt: ("QUESTION: And another?\nOPTIONS: x | y", 0.05))
+        cc.run_plan(cid)
+        self.assertEqual(self.status(cid), "NEEDS ANSWER")
+        cc.handle(f"CODE {cid}: two", "whatsapp")
+        self.script.append(lambda wt: ("QUESTION: One more?", 0.05))
+        cc.run_plan(cid)
+        self.assertIn("may not ask any more", self.calls[-1]["prompt"])
+        self.assertEqual(self.status(cid), "FAILED")
+        self.assertIn("more detail", self.wa_text())
+
+    def test_a_question_can_be_cancelled(self):
+        cid = self.question()
+        self.assertIn("cancelled", cc.handle(f"CODE NO {cid}", "whatsapp"))
+        self.assertFalse(cc._worktree_path(cid).exists())
 
 
 class Isolation(Base):
