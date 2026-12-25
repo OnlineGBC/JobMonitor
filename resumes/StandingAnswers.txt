@@ -104,3 +104,5 @@ Learned from earlier applications (added automatically; edit or delete freely)
 - How many years of work experience do you have with Apache? → 5
 - Do you have experience overseeing medical device or AI-driven healthcare product development, from R&D through regulatory approval and commercialization? → Yes
 - Do you have experience managing international joint ventures, cross-border operations, or strategic partnerships, particularly in China? → No
+- Do you have 5 or more years of experience delivering data center projects, with a focus on white space, data hall or tenant fit-out → No
+- Gender → Male
