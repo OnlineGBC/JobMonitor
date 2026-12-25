@@ -92,6 +92,11 @@ class Base(unittest.TestCase):
     def last_wa(self):
         return self.enqueue.call_args
 
+    def wa_text(self):
+        """The WhatsApp text of the last report (with buttons it is wa_text; otherwise the body)."""
+        c = self.enqueue.call_args
+        return c.kwargs.get("wa_text") or c.args[2]
+
 
 def good_edit(wt):
     (wt / "agent" / "foo.py").write_text("def foo():\n    return 2\n", encoding="utf-8")
@@ -170,17 +175,18 @@ class Commands(Base):
         self.assertFalse(self.last_wa().kwargs["email"])                  # the acknowledgement stays on WhatsApp
         approvals.handle_reply("CODE: another one", "text", "gmail")      # an emailed copy is refused
         self.assertEqual(len(cc.all_changes()), 1)
-        self.assertIn("WhatsApp", self.last_wa().args[2])
+        self.assertIn("WhatsApp", self.wa_text())
 
 
 class Planning(Base):
-    def test_a_plan_is_reported_with_buttons_and_the_full_text_by_email(self):
+    def test_a_plan_is_reported_on_whatsapp_only_with_buttons(self):
         cid = self.planned()
         self.assertEqual(self.status(cid), "PLAN READY")
         kw = self.last_wa().kwargs
         self.assertEqual([b[0] for b in kw["buttons"]], [f"CODE GO {cid}", f"CODE NO {cid}"])
-        self.assertTrue(kw["email"])
-        self.assertIn("make foo return 2", self.last_wa().args[2])
+        self.assertFalse(kw["email"])
+        self.assertIn("make foo return 2", self.wa_text())
+        self.assertNotIn("email", self.wa_text().lower())
         self.assertTrue((cc._worktree_path(cid) / "agent" / "foo.py").exists())
         self.assertEqual(self.calls[0]["tools"], "Read,Grep,Glob")         # the planner can only read
 
@@ -189,7 +195,7 @@ class Planning(Base):
         self.script.append(lambda wt: ("CANNOT: that touches the vault", 0.05))
         cc.run_plan(cid)
         self.assertEqual(self.status(cid), "FAILED")
-        self.assertIn("vault", self.last_wa().args[2])
+        self.assertIn("vault", self.wa_text())
         self.assertFalse(cc._worktree_path(cid).exists())
 
     def test_approving_launches_the_build(self):
@@ -211,8 +217,10 @@ class Building(Base):
                              text=True).stdout
         self.assertIn(f"Chat change {cid}", log)
         self.assertEqual((self.root / "agent" / "foo.py").read_text(), FILES["agent/foo.py"])    # live code untouched
-        self.assertIn("NOT merged", self.last_wa().args[2])
-        self.assertIn("return 2", self.last_wa().args[2])                                          # the diff is in the email
+        self.assertFalse(self.last_wa().kwargs["email"])                                           # WhatsApp only
+        self.assertIn("NOT merged", self.wa_text())
+        self.assertIn(f"git diff {cc.get(cid)['base'][:10]} chat/{cid}", self.wa_text())           # how to read the diff
+        self.assertLessEqual(len(self.wa_text()), 1000)
 
     def hold(self, edit, status):
         with mock.patch.object(cc, "run_tests", side_effect=AssertionError("tests must not run")):
@@ -225,7 +233,8 @@ class Building(Base):
             (wt / "agent" / "vault.py").write_text("SECRET = 2\n")
             return "done", 0.1
         cid = self.hold(edit, "BLOCKED")
-        self.assertIn("protected", self.last_wa().args[2])
+        self.assertIn("protected", self.wa_text())
+        self.assertFalse(self.last_wa().kwargs["email"])
         self.assertTrue(cc.get(cid)["problems"])
 
     def test_a_protected_function_blocks_the_change(self):

@@ -1,7 +1,7 @@
 """Change the agent's code from WhatsApp. PHASE 1: plan, approve, build on a separate branch, test, report.
 Nothing is merged into the live code; that is a later phase.
 
-    CODE: <what you want changed>   start a change; a plan comes back (WhatsApp, and email in full)
+    CODE: <what you want changed>   start a change; a plan comes back on WhatsApp
     CODE GO <id>                    approve the plan: it is built and tested on branch chat/<id>
     CODE NO <id>                    cancel the change, or discard what was built
     CODE TEST <id>                  run the tests on a change that was held back for your review
@@ -49,7 +49,6 @@ STALE_SECONDS = 60 * 60              # a running change that has not moved for a
 MAX_REQUEST = 1500
 MAX_ROUNDS = 3                       # the first build plus two repairs
 MAX_CHANGED_LINES = 1200
-MAX_EMAIL_DIFF = 120_000
 
 PLAN_BUDGET, BUILD_BUDGET = 1.0, 3.0           # dollars per session
 PLAN_TIMEOUT, BUILD_TIMEOUT, TEST_TIMEOUT = 600, 1500, 900
@@ -193,7 +192,7 @@ def request(text: str) -> str:
     cid = uuid.uuid4().hex[:8]
     _add({"id": cid, "request": text, "status": "PLANNING", "created": _now(), "updated": _now(), "cost": 0.0})
     _launch_or_fail(cid, "plan")
-    return (f"Got it. Planning change {cid}. The plan comes back here and by email. Nothing is built until you "
+    return (f"Got it. Planning change {cid}. The plan comes back here. Nothing is built until you "
             f"approve it, and nothing in the live code changes in this phase.")
 
 
@@ -207,8 +206,8 @@ def go(cid: str) -> str:
         return _busy_message()
     _update(cid, status="BUILDING")
     _launch_or_fail(cid, "build")
-    return (f"Building change {cid} on a separate copy of the code, then running the tests. The report comes here "
-            f"and by email. The live code is not touched.")
+    return (f"Building change {cid} on a separate copy of the code, then running the tests. The report comes here. "
+            f"The live code is not touched.")
 
 
 def retest(cid: str) -> str:
@@ -499,13 +498,21 @@ def _listing(wt: Path) -> str:
     return "\n".join(names[:600])
 
 
-def _notice(cid: str, subject: str, wa: str, email_body: str = None, buttons: list = None) -> None:
-    """WhatsApp gets `wa` (cut to fit); email gets the full text when there is one."""
-    wa = wa if len(wa) <= 1000 else wa[:960].rstrip() + "\n(full text in the email)"
-    kw = {}
-    if buttons:
-        kw = dict(buttons=buttons, wa_text=wa, wa_prompt=f"Code change {cid}: choose below.")
-    reporter.enqueue("notice", subject, email_body or wa, email=bool(email_body), **kw)
+def _short(text: str, n: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def _notice(cid: str, subject: str, wa: str, buttons: list = None) -> None:
+    """Every report goes to WhatsApp only, never email. With buttons it must fit one message (1,024 characters)."""
+    wa = wa if len(wa) <= 1000 else wa[:999].rstrip() + "…"
+    kw = dict(buttons=buttons, wa_text=wa, wa_prompt=f"Code change {cid}: choose below.") if buttons else {}
+    reporter.enqueue("notice", subject, wa, email=False, **kw)
+
+
+def _diff_hint(cid: str) -> str:
+    base = (get(cid) or {}).get("base", "")[:10]
+    return f"Read the full diff at your desk: git diff {base} chat/{cid}"
 
 
 def _fail(cid: str, what: str, err) -> None:
@@ -533,9 +540,8 @@ def run_plan(cid: str) -> None:
     if not text.startswith("SUMMARY:"):
         return _fail(cid, "planning", text[:400] or "the planner gave no plan")
     _update(cid, status="PLAN READY", plan=text)
-    _notice(cid, f"Code change {cid}: plan", f"Code change {cid}: plan\n\n{text}\n\nBuild it? Nothing is merged either way.",
-            f"Request:\n{rec['request']}\n\nPlan:\n{text}\n\nReply CODE GO {cid} to build and test it on a separate branch, "
-            f"or CODE NO {cid} to cancel. Nothing in the live code changes in this phase.",
+    _notice(cid, f"Code change {cid}: plan",
+            f"Code change {cid}: plan\n\n{text[:840]}\n\nBuild it? Nothing is merged either way.",
             buttons=[(f"CODE GO {cid}", "Build it"), (f"CODE NO {cid}", "Cancel")])
 
 
@@ -591,10 +597,9 @@ def _finish(cid: str, info: dict, said: str, cost: float, tests: str) -> None:
     _update(cid, status="READY", said=said, cost=round(cost, 4), tests=tests, files=info["files"], stat=info["stat"],
             commit=_git("rev-parse", "HEAD", cwd=wt).strip())
     _notice(cid, f"Code change {cid} built",
-            f"Code change {cid} is built and tested. It is NOT merged.\n\n{said}\n\nFiles: {', '.join(info['files'])}\n"
-            f"{info['stat']}\nTests: {tests}\nCost: ${cost:.2f}\n\nMerging comes in the next phase; the live code is "
-            f"unchanged. The full diff is in your email. CODE NO {cid} discards it.",
-            _email_report(cid, said, info, tests, cost, "built and tested; NOT merged"),
+            f"Code change {cid} is built and tested. It is NOT merged.\n\n{_short(said, 260)}\n\n"
+            f"Files: {_short(', '.join(info['files']), 200)}\n{info['stat']}\nTests: {tests}\nCost: ${cost:.2f}\n\n"
+            f"{_diff_hint(cid)}\nThe live code is unchanged; merging comes in the next phase.",
             buttons=[(f"CODE NO {cid}", "Discard")])
 
 
@@ -602,27 +607,14 @@ def _hold(cid: str, status: str, info: dict, said: str, cost: float, tests) -> N
     why = {"BLOCKED": "Blocked by the safety checks", "NEEDS REVIEW": "Held for your review: risky calls were added, "
            "so the tests were not run", "FAILED": "The tests still fail after two repairs"}[status]
     detail = info["problems"] if status == "BLOCKED" else info["flags"] if status == "NEEDS REVIEW" else [tests or ""]
-    lines = "\n".join(f"- {d}" for d in detail[:8])
+    lines = "\n".join(f"- {_short(d, 110)}" for d in detail[:4]) + (f"\n(and {len(detail) - 4} more)" if len(detail) > 4 else "")
     _update(cid, status=status, said=said, cost=round(cost, 4), files=info["files"], stat=info["stat"], problems=detail)
     nxt = {"BLOCKED": f"Nothing was merged. CODE NO {cid} removes it.",
-           "NEEDS REVIEW": f"Read the diff in your email. CODE TEST {cid} runs the tests if it looks right; CODE NO {cid} discards it.",
+           "NEEDS REVIEW": f"{_diff_hint(cid)}\nCODE TEST {cid} runs the tests if it looks right; CODE NO {cid} discards it.",
            "FAILED": f"CODE NO {cid} discards it."}[status]
     buttons = [(f"CODE NO {cid}", "Discard")] + ([(f"CODE TEST {cid}", "Run tests")] if status == "NEEDS REVIEW" else [])
-    _notice(cid, f"Code change {cid} {status.lower()}", f"Code change {cid}: {why}.\n{lines}\n\nFiles: {', '.join(info['files'])}\n{nxt}",
-            _email_report(cid, said, info, tests or "not run", cost, why), buttons=buttons)
-
-
-def _email_report(cid: str, said: str, info: dict, tests: str, cost: float, headline: str) -> str:
-    diff = info["diff"]
-    if len(diff) > MAX_EMAIL_DIFF:
-        diff = diff[:MAX_EMAIL_DIFF] + "\n... (diff cut; the branch has the rest)"
-    extra = ""
-    if info["problems"]:
-        extra += "Refused because:\n" + "\n".join(f"- {p}" for p in info["problems"]) + "\n\n"
-    if info["flags"]:
-        extra += "Risky calls added:\n" + "\n".join(f"- {f}" for f in info["flags"]) + "\n\n"
-    return (f"Code change {cid}: {headline}\n\nWhat the session said:\n{said}\n\n{extra}Files: {', '.join(info['files'])}\n"
-            f"{info['stat']}\nTests: {tests}\nCost: ${cost:.2f}\nBranch: chat/{cid}\n\nFull diff:\n{diff}")
+    _notice(cid, f"Code change {cid} {status.lower()}",
+            f"Code change {cid}: {why}.\n{lines}\n\nFiles: {_short(', '.join(info['files']), 200)}\n{nxt}", buttons=buttons)
 
 
 def main(argv=None) -> int:
