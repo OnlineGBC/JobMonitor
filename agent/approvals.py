@@ -154,7 +154,8 @@ def handle_reply(text: str, via: str, source: str, about: str = None) -> bool:
     rules in agent.interpret are used instead. True if anything was done."""
     code = code_change.handle(strip_quoted(text), source)   # CODE: ... is matched here, before any AI reading
     if code is not None:
-        reporter.enqueue("notice", "Code change", code, email=(source != "whatsapp"))
+        if code:                                  # '' means the command already sent its own messages (CODE DIFF)
+            reporter.enqueue("notice", "Code change", code, email=(source != "whatsapp"))
         return True
     cmd = parse(text)
     if cmd:

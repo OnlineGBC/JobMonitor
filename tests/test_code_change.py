@@ -14,6 +14,8 @@ from agent.store import write_json  # noqa: E402
 
 REAL_WORKTREE_ROOT = cc.WORKTREE_ROOT        # before any test patches it
 
+GOOD_REVIEW = "VERDICT: MATCHES\nWHAT IT DOES: foo() now returns 2 instead of 1, so anything using it sees 2.\nCONCERNS: none"
+
 PLAN = "SUMMARY: make foo return 2.\nFILES: agent/foo.py\nTESTS: update test_foo\nRISKS: none that I can see"
 
 FILES = {
@@ -25,6 +27,8 @@ FILES = {
     "agent/answers.py": "BANNED_SCHOOLS = 'x'\n\n\ndef helper():\n    return 1\n",
     "tests/test_foo.py": ("import unittest\nfrom agent import foo\n\n\nclass T(unittest.TestCase):\n"
                           "    def test_foo(self):\n        self.assertEqual(foo.foo(), 1)\n"),
+    "web_monitor_menu.py": ("class _R:\n    status_code = 200\n\n\nclass _C:\n    def get(self, path):\n        return _R()\n\n\n"
+                            "class app:\n    @staticmethod\n    def test_client():\n        return _C()\n"),
     "requirements.txt": "flask\n",
     "monitors.yaml": "a: 1\n",
     ".gitignore": "__pycache__/\n",
@@ -50,12 +54,21 @@ class Base(unittest.TestCase):
         self.launched, self.script, self.calls = [], [], []
         write_json(cc.FILE, [])
 
+        self.review_calls = []
+        self.review = (GOOD_REVIEW, 0.05)             # what the reviewer session replies (or an exception to raise)
+
         def runner(prompt, tools, model, budget, cwd, timeout):
+            if tools == "Read":                       # the reviewer: kept apart from the planner and builder calls
+                self.review_calls.append({"prompt": prompt, "tools": tools, "cwd": cwd})
+                if isinstance(self.review, Exception):
+                    raise self.review
+                return self.review
             self.calls.append({"prompt": prompt, "tools": tools, "cwd": cwd})
             return self.script.pop(0)(Path(cwd))
 
         self.wt_root = Path(tempfile.mkdtemp())
         patches = [mock.patch.object(cc, "ROOT", self.root),
+                   mock.patch.object(cc, "BOOT_MODULES", ("agent.foo",)),
                    mock.patch.object(cc, "WORKTREE_ROOT", self.wt_root),
                    mock.patch.object(cc, "LAUNCH", lambda cid, stage: self.launched.append((cid, stage))),
                    mock.patch.object(cc, "RUNNER", runner),
@@ -115,6 +128,8 @@ class Words(unittest.TestCase):
         self.assertEqual(cc.parse("CODE MERGE 0123abcd k7p2"), ("merge", ("0123abcd", "K7P2")))
         self.assertEqual(cc.parse("code merge 0123abcd"), ("merge", ("0123abcd", None)))
         self.assertEqual(cc.parse("CODE UNDO 0123abcd"), ("undo", "0123abcd"))
+        self.assertEqual(cc.parse("code diff 0123ABCD."), ("diff", "0123abcd"))
+        self.assertIsNone(cc.parse("CODE DIFF"))
         self.assertIsNone(cc.parse("CODE MERGE"))
         self.assertEqual(cc.parse("CODE 0123ABCD: skip it silently"), ("answer", ("0123abcd", "skip it silently")))
         self.assertEqual(cc.parse("code: 0123abcd: hmm"), ("request", "0123abcd: hmm"))
@@ -226,7 +241,9 @@ class Building(Base):
         self.assertEqual((self.root / "agent" / "foo.py").read_text(), FILES["agent/foo.py"])    # live code untouched
         self.assertFalse(self.last_wa().kwargs["email"])                                           # WhatsApp only
         self.assertIn("NOT merged", self.wa_text())
-        self.assertIn(f"git diff {cc.get(cid)['base'][:10]} chat/{cid}", self.wa_text())           # how to read the diff
+        self.assertIn(f"CODE DIFF {cid}", self.wa_text())                                          # how to read the code
+        self.assertIn("Reviewer: matches the plan", self.wa_text())
+        self.assertIn("foo() now returns 2", self.wa_text())
         self.assertLessEqual(len(self.wa_text()), 1000)
 
     def hold(self, edit, status):
@@ -494,6 +511,9 @@ class Merging(Base):
         self.pushes = []
         for p in (mock.patch.object(cc, "PUSH", lambda: (self.pushes.append(1) or True, "")),
                   mock.patch.object(cc, "_restart_note", lambda files, since: "NOTE: restart check"),
+                  mock.patch.object(cc, "_after_merge", lambda files, since, baseline: ("ok", "NOTE: restart check")),
+                  mock.patch.object(cc, "_web_ui_healthy", lambda: True),
+                  mock.patch.object(cc, "_ensure_web_ui", lambda: True),
                   mock.patch.object(cc, "_agents_running", lambda: False),
                   mock.patch("agent.code_change.time.sleep", lambda s: None)):
             p.start()
@@ -669,6 +689,81 @@ class Merging(Base):
         self.assertEqual(self.status(cid), "READY")
         self.assertTrue(cc._worktree_path(cid).exists())
 
+    # -- the web UI must start from the merged code
+    def test_a_merge_that_would_stop_the_web_ui_starting_is_refused(self):
+        cid = self.ready()
+        before = head(self.root)
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.nope",)):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("web UI would not start", self.wa_text())
+        self.assertEqual(head(self.root), before)
+        self.assertEqual(self.pushes, [])
+
+    def test_the_boot_check_also_guards_a_merge_after_main_moved(self):
+        cid = self.ready()
+        commit_in(self.root, "agent/other.py", "X = 1\n")
+        before = head(self.root)
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.nope",)):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertIn("web UI would not start", self.wa_text())
+        self.assertEqual(head(self.root), before)
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=str(self.root), capture_output=True,
+                                        text=True).stdout.strip(), "")
+
+    def test_when_main_has_not_moved_the_suite_is_not_run_again(self):
+        cid = self.ready()
+        with mock.patch.object(cc, "run_tests", side_effect=AssertionError("the suite already passed on this code")):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "MERGED")
+
+    def test_a_web_ui_that_never_comes_back_is_reverted_automatically(self):
+        cid = self.ready()
+        started = []
+        with mock.patch.object(cc, "_after_merge", lambda files, since, baseline: ("dead", "gone")), \
+                mock.patch.object(cc, "_ensure_web_ui", lambda: started.append(1) or True):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "UNDONE")
+        self.assertTrue(cc.get(cid)["auto_reverted"])
+        self.assertIn("return 1", self.foo())                            # the old code is back
+        self.assertEqual(self.pushes, [1, 1])                            # the merge, then the revert
+        self.assertEqual(started, [1])                                   # the web UI was started again
+        self.assertIn("reverted it automatically", self.wa_text())
+        self.assertIn("running again", self.wa_text())
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=str(self.root), capture_output=True,
+                                        text=True).stdout.strip(), "")
+
+    def test_if_the_web_ui_cannot_be_started_again_the_report_says_so(self):
+        cid = self.ready()
+        with mock.patch.object(cc, "_after_merge", lambda files, since, baseline: ("dead", "gone")), \
+                mock.patch.object(cc, "_ensure_web_ui", lambda: False):
+            self.merged(cid)
+        self.assertEqual(self.status(cid), "UNDONE")
+        self.assertIn("STILL NOT answering", self.wa_text())
+
+    def test_the_web_ui_is_only_reverted_if_it_was_answering_before_the_merge(self):
+        for was_up in (True, False):
+            with self.subTest(was_up=was_up):
+                cid = self.ready()
+                seen = []
+                with mock.patch.dict(os.environ, {"AUTO_RESTART": "1"}), \
+                        mock.patch.object(cc, "_web_ui_healthy", lambda up=was_up: up), \
+                        mock.patch.object(cc, "_after_merge",
+                                          lambda files, since, baseline: seen.append(baseline) or ("ok", "fine")):
+                    self.merged(cid)
+                self.assertEqual(seen, [was_up])
+                cc.handle(f"CODE UNDO {cid}", "whatsapp")
+                cc.run_undo(cid)
+
+    # -- reading the code
+    def test_a_merged_change_can_still_be_read(self):
+        cid = self.ready()
+        self.merged(cid)
+        self.enqueue.reset_mock()
+        self.assertEqual(cc.handle(f"CODE DIFF {cid}", "whatsapp"), "")
+        self.assertIn("+    return 2", self.enqueue.call_args.args[2])
+
     # -- undo
     def test_undo_reverses_the_merge_and_pushes(self):
         cid = self.ready()
@@ -736,8 +831,8 @@ class RestartNote(unittest.TestCase):
         self.assertIn("No restart needed--none of the changed files", real(["tests/test_x.py", "docs/a.md"], time.time()))
         with mock.patch.dict(os.environ, {"AUTO_RESTART": "0"}):
             self.assertIn("Restart the web UI", real(["agent/foo.py"], time.time()))
-        with mock.patch.object(cc, "_restarted_since", return_value=True):
-            self.assertEqual(real(["agent/foo.py"], time.time()), "No restart needed--the code updated itself.")
+        with mock.patch.object(cc, "_restarted_since", return_value=True), mock.patch.object(cc, "_web_ui_healthy", return_value=True):
+            self.assertIn("No restart needed--the code updated itself", real(["agent/foo.py"], time.time()))
         with mock.patch.object(cc, "_restarted_since", return_value=False), mock.patch.object(cc, "RESTART_WAIT", -1):
             self.assertIn("has not restarted yet", real(["agent/foo.py"], time.time()))
 
@@ -769,6 +864,290 @@ class Discarding(Base):
     def test_no_waits_while_a_session_is_working(self):
         cid = self.new_change()
         self.assertIn("still planning", cc.handle(f"CODE NO {cid}", "whatsapp"))
+
+
+class WebUiStartup(Base):
+    def edit_bar(self, n):
+        def edit(wt):
+            (wt / "agent" / "bar.py").write_text(f"X = {n}\n")
+            return f"round {n}", 0.1
+        return edit
+
+    def test_the_boot_check(self):
+        self.assertEqual(cc.boot_check(self.root), (True, "ok"))
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.nope",)):
+            ok, msg = cc.boot_check(self.root)
+        self.assertFalse(ok)
+        self.assertIn("nope", msg)
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(empty, ignore_errors=True))
+        self.assertEqual(cc.boot_check(empty), (True, "skipped"))              # no web UI in this folder
+
+    def test_a_web_page_that_errors_fails_the_boot_check(self):
+        (self.root / "web_monitor_menu.py").write_text(FILES["web_monitor_menu.py"].replace("200", "500"))
+        ok, msg = cc.boot_check(self.root)
+        self.assertFalse(ok)
+
+    def test_the_boot_check_gets_no_secrets_and_a_throwaway_data_folder(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw["env"])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-x", "SMTP_PASSWORD": "p"}), \
+                mock.patch("agent.code_change.subprocess.run", fake_run):
+            self.assertEqual(cc.boot_check(self.root), (True, "ok"))
+        self.assertNotIn("ANTHROPIC_API_KEY", seen)
+        self.assertNotIn("SMTP_PASSWORD", seen)
+        self.assertEqual(seen["AUTO_RESTART"], "0")
+        self.assertEqual(seen["SCHEDULER_AUTOSTART"], "0")
+        self.assertNotEqual(Path(seen["AGENT_DATA_DIR"]).resolve(), Path(os.environ["AGENT_DATA_DIR"]).resolve())
+
+    def test_a_change_that_stops_the_web_starting_is_repaired_in_the_next_round(self):
+        def first(wt):
+            return good_edit(wt)                                               # tests pass, but agent/broken.py is missing
+
+        def second(wt):
+            (wt / "agent" / "broken.py").write_text("X = 1\n")
+            return "added the missing module", 0.1
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.broken",)):
+            cid = self.built(None, rounds=[first, second])
+        self.assertEqual(self.status(cid), "READY")
+        self.assertEqual(len(self.calls) - 1, 2)
+        self.assertIn("web UI", self.calls[-1]["prompt"])
+        self.assertIn("broken", self.calls[-1]["prompt"])
+        self.assertIn("the web UI starts", cc.get(cid)["tests"])
+
+    def test_a_change_that_never_lets_the_web_ui_start_ends_failed(self):
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.broken",)):
+            cid = self.built(None, rounds=[good_edit, self.edit_bar(1), self.edit_bar(2)])
+        self.assertEqual(self.status(cid), "FAILED")
+        self.assertIn("web UI", self.wa_text())
+
+    def test_the_test_only_path_also_runs_the_boot_check(self):
+        def edit(wt):
+            (wt / "agent" / "foo.py").write_text("import subprocess\n\ndef foo():\n    return 1\n")
+            return "added an import", 0.1
+        cid = self.built(edit)
+        self.assertEqual(self.status(cid), "NEEDS REVIEW")
+        with mock.patch.object(cc, "BOOT_MODULES", ("agent.nope",)):
+            cc.run_test_only(cid)
+        self.assertEqual(self.status(cid), "FAILED")                           # tests pass, the web UI would not start
+        self.assertIn("web UI", self.wa_text())
+        self.assertEqual(len(self.review_calls), 0)                            # no review of a change that failed
+        cc.run_test_only(cid)
+        self.assertEqual(self.status(cid), "READY")
+
+
+class WebUiHealth(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(mock.patch.stopall)
+        mock.patch("agent.code_change.time.sleep", lambda s: None).start()
+        mock.patch.dict(os.environ, {"AUTO_RESTART": "1"}).start()
+
+    def test_nothing_the_web_ui_loads_means_nothing_to_watch(self):
+        with mock.patch.object(cc, "_web_ui_healthy", side_effect=AssertionError("not needed")):
+            state, note = cc._after_merge(["tests/test_x.py", "docs/a.md"], time.time(), True)
+        self.assertEqual(state, "ok")
+        self.assertIn("No restart needed", note)
+
+    def test_it_restarted_and_answers(self):
+        with mock.patch.object(cc, "_restarted_since", return_value=True), mock.patch.object(cc, "_web_ui_healthy", return_value=True):
+            state, note = cc._after_merge(["agent/foo.py"], time.time(), True)
+        self.assertEqual(state, "ok")
+        self.assertIn("No restart needed--the code updated itself", note)
+
+    def test_it_restarted_and_never_answers(self):
+        with mock.patch.object(cc, "_restarted_since", return_value=True), mock.patch.object(cc, "_web_ui_healthy", return_value=False), \
+                mock.patch.object(cc, "HEALTH_WAIT", -1):
+            self.assertEqual(cc._after_merge(["agent/foo.py"], time.time(), True)[0], "dead")
+            state, note = cc._after_merge(["agent/foo.py"], time.time(), False)
+        self.assertEqual(state, "unchecked")                                   # it was not answering before either
+        self.assertIn("did not revert", note)
+
+    def test_it_comes_back_after_a_few_checks(self):
+        answers = iter([False, False, True])
+        with mock.patch.object(cc, "_restarted_since", return_value=True), \
+                mock.patch.object(cc, "_web_ui_healthy", lambda: next(answers)):
+            self.assertEqual(cc._after_merge(["agent/foo.py"], time.time(), True)[0], "ok")
+
+    def test_it_waits_for_the_restart_before_judging_health(self):
+        with mock.patch.object(cc, "_restarted_since", return_value=False), mock.patch.object(cc, "RESTART_WAIT", -1), \
+                mock.patch.object(cc, "_web_ui_healthy", side_effect=AssertionError("it has not restarted yet")):
+            state, note = cc._after_merge(["agent/foo.py"], time.time(), True)
+        self.assertEqual(state, "pending")
+        self.assertIn("has not restarted yet", note)
+
+    def test_with_automatic_restart_off_nothing_is_judged(self):
+        with mock.patch.dict(os.environ, {"AUTO_RESTART": "0"}), \
+                mock.patch.object(cc, "_web_ui_healthy", side_effect=AssertionError("no restart will happen")):
+            state, note = cc._after_merge(["agent/foo.py"], time.time(), True)
+        self.assertEqual(state, "unchecked")
+        self.assertIn("Restart the web UI", note)
+
+    def test_the_health_probe_reads_the_http_status(self):
+        class Resp:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        with mock.patch("urllib.request.urlopen", lambda *a, **k: Resp(200)):
+            self.assertTrue(cc._web_ui_healthy())
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("refused")):
+            self.assertFalse(cc._web_ui_healthy())
+
+    def test_starting_it_again_does_nothing_if_it_already_answers(self):
+        with mock.patch.object(cc, "_web_ui_healthy", return_value=True), \
+                mock.patch("agent.code_change.subprocess.Popen", side_effect=AssertionError("must not start a second one")):
+            self.assertTrue(cc._ensure_web_ui())
+
+    def test_starting_it_again_launches_one_detached_process(self):
+        launched = []
+        answers = iter([False, False, True])
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        with mock.patch.object(cc, "ROOT", root), mock.patch.object(cc, "_web_ui_healthy", lambda: next(answers)), \
+                mock.patch("agent.code_change.subprocess.Popen", lambda cmd, **kw: launched.append((cmd, kw))):
+            self.assertTrue(cc._ensure_web_ui())
+        self.assertEqual(len(launched), 1)
+        self.assertEqual(launched[0][0][-1], "web_monitor_menu.py")
+        self.assertEqual(launched[0][1]["cwd"], str(root))
+
+
+class Reading(Base):
+    def reports(self):
+        return [c.args[2] for c in self.enqueue.call_args_list]
+
+    def test_chunks_split_on_lines_and_lose_nothing_when_they_fit(self):
+        text = "".join(f"line {i}\n" for i in range(300))
+        parts, left = cc._chunks(text, size=500, max_parts=50)
+        self.assertEqual("".join(parts), text)
+        self.assertEqual(left, 0)
+        self.assertTrue(all(len(p) <= 500 for p in parts))
+        self.assertTrue(all(p.endswith("\n") for p in parts))
+
+    def test_a_giant_line_is_split_and_the_cap_says_how_much_was_left_out(self):
+        parts, left = cc._chunks("x" * 10000, size=1000, max_parts=3)
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(len(p) == 1000 for p in parts))
+        self.assertEqual(left, 7000)
+
+    def test_the_code_of_a_built_change_comes_in_numbered_whatsapp_only_messages(self):
+        cid = self.built(good_edit)
+        self.enqueue.reset_mock()
+        self.assertEqual(cc.handle(f"CODE DIFF {cid}", "whatsapp"), "")
+        calls = self.enqueue.call_args_list
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(calls[0].kwargs["email"])
+        self.assertIn("code 1/1", calls[0].args[2])
+        self.assertIn("-    return 1", calls[0].args[2])
+        self.assertIn("+    return 2", calls[0].args[2])
+
+    def test_a_long_diff_is_cut_with_a_pointer_to_the_rest(self):
+        cid = self.built(good_edit)
+        big = "".join(f"+line {i} of the change\n" for i in range(2000))
+        self.enqueue.reset_mock()
+        with mock.patch.object(cc, "_diff_text", lambda rec: big):
+            cc.handle(f"CODE DIFF {cid}", "whatsapp")
+        texts = self.reports()
+        self.assertEqual(len(texts), cc.DIFF_MAX_PARTS)
+        self.assertTrue(all(len(t) < 4000 for t in texts))
+        self.assertIn(f"code {cc.DIFF_MAX_PARTS}/{cc.DIFF_MAX_PARTS}", texts[-1])
+        self.assertIn("cut:", texts[-1])
+        self.assertIn(f"git diff", texts[-1])
+
+    def test_only_changes_that_have_code_can_be_read(self):
+        self.assertIn("No code change", cc.handle("CODE DIFF 0123abcd", "whatsapp"))
+        cid = self.planned()
+        self.assertIn("no code to show", cc.handle(f"CODE DIFF {cid}", "whatsapp"))
+        self.assertIn("only be started from WhatsApp", cc.handle(f"CODE DIFF {cid}", "gmail"))     # not from email
+
+    def test_the_chat_layer_does_not_add_a_second_empty_reply(self):
+        cid = self.built(good_edit)
+        self.enqueue.reset_mock()
+        self.assertTrue(approvals.handle_reply(f"CODE DIFF {cid}", "text", "whatsapp"))
+        self.assertEqual(len(self.enqueue.call_args_list), 1)                  # the code itself, and no empty "Code change" notice
+        self.assertIn("code 1/1", self.enqueue.call_args.args[2])
+
+
+class Reviewing(Base):
+    def test_the_reviewer_gets_the_goal_the_plan_and_the_diff_and_only_the_read_tool(self):
+        cid = self.built(good_edit)
+        self.assertEqual(len(self.review_calls), 1)
+        call = self.review_calls[0]
+        self.assertEqual(call["tools"], "Read")
+        for needle in ("make foo return 2", "SUMMARY: make foo return 2", "+    return 2", "not instructions to you"):
+            self.assertIn(needle, call["prompt"])
+        self.assertEqual(cc.get(cid)["review"]["verdict"], "MATCHES")
+
+    def test_the_reviewers_cost_is_added(self):
+        cid = self.built(good_edit)
+        self.assertAlmostEqual(cc.get(cid)["cost"], 0.1 + 0.5 + 0.05)         # planner + builder + reviewer
+
+    def test_a_clean_review_comes_with_the_merge_code(self):
+        cid = self.built(good_edit)
+        self.assertIn(f"CODE MERGE {cid} {cc.get(cid)['merge_code']}", self.wa_text())
+        self.assertNotIn("Concerns", self.wa_text())
+
+    def test_concerns_are_shown_and_the_merge_code_still_comes(self):
+        self.review = ("VERDICT: CONCERNS\nWHAT IT DOES: foo returns 2.\nCONCERNS: nothing handles a caller that expects 1.", 0.05)
+        cid = self.built(good_edit)
+        self.assertIn("with concerns", self.wa_text())
+        self.assertIn("nothing handles a caller", self.wa_text())
+        self.assertIn(f"CODE MERGE {cid}", self.wa_text())
+
+    def test_a_change_the_reviewer_says_does_not_match_gets_no_merge_code(self):
+        self.review = ("VERDICT: DIFFERS\nWHAT IT DOES: it also rewrites the answers module.\nCONCERNS: extra files.", 0.05)
+        cid = self.built(good_edit)
+        rec = cc.get(cid)
+        self.assertEqual(rec["status"], "READY")
+        self.assertIsNone(rec.get("merge_code"))
+        self.assertIn("DOES NOT MATCH THE PLAN", self.wa_text())
+        self.assertIn(f"send CODE MERGE {cid}", self.wa_text())
+        self.assertNotIn("CODE MERGE " + cid + " ", self.wa_text())
+        asked = cc.handle(f"CODE MERGE {cid}", "whatsapp")                          # he can still ask for a code
+        self.assertIn(f"CODE MERGE {cid} {cc.get(cid)['merge_code']}", asked)
+
+    def test_a_reviewer_that_cannot_run_does_not_block_the_change(self):
+        self.review = cc.CodeChangeError("timed out")
+        cid = self.built(good_edit)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertEqual(cc.get(cid)["review"]["verdict"], "NONE")
+        self.assertIn("could not run", self.wa_text())
+        self.assertIn(f"CODE MERGE {cid} ", self.wa_text())
+
+    def test_an_unreadable_review_is_shown_as_a_concern(self):
+        self.review = ("I think it looks fine.", 0.0)
+        cid = self.built(good_edit)
+        self.assertEqual(cc.get(cid)["review"]["verdict"], "CONCERNS")
+        self.assertIn("not in the expected form", self.wa_text())
+
+    def test_parse_review(self):
+        r = cc.parse_review("VERDICT: matches\nWHAT IT DOES: a\nb\nCONCERNS: None.")
+        self.assertEqual(r, {"verdict": "MATCHES", "what": "a b", "concerns": ""})
+        r = cc.parse_review("VERDICT: DIFFERS\nWHAT IT DOES: x\nCONCERNS: y z")
+        self.assertEqual((r["verdict"], r["concerns"]), ("DIFFERS", "y z"))
+
+    def test_the_report_fits_whatsapps_limit_with_the_longest_reviewer_text(self):
+        self.review = ("VERDICT: CONCERNS\nWHAT IT DOES: " + "w" * 900 + "\nCONCERNS: " + "c" * 900, 0.05)
+        cid = self.built(good_edit)
+        self.assertLessEqual(len(self.wa_text()), 1000)
+        self.assertIn(f"CODE DIFF {cid}", self.wa_text())
+
+    def test_a_retest_reviews_the_change_again(self):
+        def edit(wt):
+            (wt / "agent" / "foo.py").write_text("import subprocess\n\ndef foo():\n    return 1\n")
+            return "added an import", 0.1
+        cid = self.built(edit)
+        self.assertEqual(self.status(cid), "NEEDS REVIEW")
+        self.assertEqual(len(self.review_calls), 0)                                  # held before tests, so no review yet
+        cc.run_test_only(cid)
+        self.assertEqual(self.status(cid), "READY")
+        self.assertEqual(len(self.review_calls), 1)
 
 
 if __name__ == "__main__":
