@@ -104,8 +104,11 @@ def pick_list(rec: dict):
     if rec.get("type") != "resume":
         return None
     opts = (rec.get("options") or [])[:LIST_RESUME_ROWS]
-    return ([(f"ANSWER {rec['id']} {o}", t) for o, t in zip(opts, resumes.pick_labels(opts))]
-            + [(f"ANSWER {rec['id']} SKIP", "Skip this job")])
+    seen, rows = {}, []
+    for o, t in zip(opts, resumes.pick_labels(opts)):
+        seen[o] = seen.get(o, 0) + 1          # a resume LinkedIn lists twice is listed twice; WhatsApp needs unique row ids
+        rows.append((f"ANSWER {rec['id']} {o}" + (f" #{seen[o]}" if seen[o] > 1 else ""), t))
+    return rows + [(f"ANSWER {rec['id']} SKIP", "Skip this job")]
 
 
 def buttons(rec: dict) -> list:
@@ -174,6 +177,8 @@ def _canonical(rec: dict, value: str):
     opts = rec.get("options") or []
     if not opts:
         return v
+    if rec.get("type") == "resume" and v not in opts:
+        v = re.sub(r"\s+#\d+$", "", v)         # the marker on the second row of a resume that is listed twice
     lowered = v.lower()
     if yes_no(opts) and lowered in ("yes", "y", "true", "no", "n", "false"):
         want = "yes" if lowered in ("yes", "y", "true") else "no"

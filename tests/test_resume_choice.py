@@ -115,6 +115,14 @@ class ResumeQuestion(Base):
         rec = dict(self.q, options=[f"R{i}.pdf" for i in range(15)])
         self.assertEqual(len(questions.pick_list(rec)), 10)
 
+    def test_a_resume_listed_twice_is_listed_twice_with_different_row_ids(self):
+        rec = dict(self.q, options=["A.pdf", "B.pdf", "A.pdf"])
+        rows = questions.pick_list(rec)
+        self.assertEqual(len(rows), 4)                                    # both A rows stay
+        self.assertEqual(len({r[0] for r in rows}), 4)                    # WhatsApp needs unique ids
+        self.assertEqual(rows[2][0], f"ANSWER {self.q['id']} A.pdf #2")
+        self.assertEqual(questions._canonical(rec, "A.pdf #2"), "A.pdf")  # tapping the second row means A.pdf
+
     def test_choosing_remembers_the_resume_for_that_job_and_queues_the_application(self):
         with mock.patch("agent.scheduler.run_soon", return_value=True) as soon:
             ok, msg = questions.answer(self.q["id"], "RajaGopalanCTO.pdf")
